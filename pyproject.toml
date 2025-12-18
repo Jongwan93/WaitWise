@@ -1,0 +1,12 @@
+# pyproject.toml
+[tool.ruff]
+# Set the maximum line length
+line-length = 88
+
+# Select rules (E: Error, F: Pyflakes, I: Isort)
+select = ["E", "F", "I"]
+ignore = []
+
+[tool.ruff.format]
+# Use double quotes, like Black
+quote-style = "double"
