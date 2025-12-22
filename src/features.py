@@ -4,6 +4,7 @@ import glob
 import os
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 
@@ -209,12 +210,32 @@ def create_time_features(df):
         df["is_rush_hour"] = (is_weekday & (in_morning_rush | in_evening_rush)).astype(
             int
         )
+
+        # Cyclical encoding for time features (helps model understand circular nature)
+        # Hour: 0-23 (24-hour cycle)
+        df["hour_sin"] = np.sin(2 * np.pi * df["hour"] / 24)
+        df["hour_cos"] = np.cos(2 * np.pi * df["hour"] / 24)
+
+        # Day of week: 0-6 (7-day cycle)
+        df["day_of_week_sin"] = np.sin(2 * np.pi * df["day_of_week"] / 7)
+        df["day_of_week_cos"] = np.cos(2 * np.pi * df["day_of_week"] / 7)
+
+        # Month: 1-12 (12-month cycle)
+        df["month_sin"] = np.sin(2 * np.pi * df["month"] / 12)
+        df["month_cos"] = np.cos(2 * np.pi * df["month"] / 12)
     else:
         df["hour"] = 0
         df["minute"] = 0
         df["time_minutes"] = 0
         df["time_of_day"] = "Unknown"
         df["is_rush_hour"] = 0
+        # Cyclical features default to 0 when no time data
+        df["hour_sin"] = 0
+        df["hour_cos"] = 0
+        df["day_of_week_sin"] = 0
+        df["day_of_week_cos"] = 0
+        df["month_sin"] = 0
+        df["month_cos"] = 0
 
     return df
 

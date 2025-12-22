@@ -4,6 +4,7 @@ import os
 import pickle
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from src.features import create_time_features
@@ -122,6 +123,16 @@ def prepare_prediction_features(
     categorical_cols = ["Line", "Station", "Bound", "Code", "time_of_day"]
     df, _ = encode_categorical_features(df, categorical_cols, encoders, fit=False)
 
+    # Create interaction features (same as in prepare_features_for_modeling)
+    if "hour" in df.columns and "day_of_week" in df.columns:
+        df["hour_x_day_of_week"] = df["hour"] * df["day_of_week"]
+
+    if "is_rush_hour" in df.columns and "is_weekend" in df.columns:
+        df["rush_hour_x_weekend"] = df["is_rush_hour"] * (1 - df["is_weekend"])
+
+    if "Station_encoded" in df.columns and "Line_encoded" in df.columns:
+        df["station_x_line"] = df["Station_encoded"] * df["Line_encoded"]
+
     # Select features matching model's expected features
     available_features = [f for f in feature_names if f in df.columns]
     X = df[available_features].copy()
@@ -216,7 +227,16 @@ def predict_delay(
     # Regression prediction (delay duration, only if delay predicted)
     delay_duration = 0.0
     if will_delay:
-        delay_duration = models["regression_model"].predict(features_df)[0]
+        delay_duration_pred = models["regression_model"].predict(features_df)[0]
+        # Convert back from log space if model was trained with log-transform
+        # Check if model has use_log_transform attribute (new models) or use default False (old models)
+        use_log_transform = getattr(
+            models["regression_model"], "use_log_transform", False
+        )
+        if use_log_transform:
+            delay_duration = np.expm1(delay_duration_pred)  # exp(pred) - 1
+        else:
+            delay_duration = delay_duration_pred
         delay_duration = max(0, delay_duration)  # Ensure non-negative
 
     return {

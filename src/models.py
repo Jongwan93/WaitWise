@@ -14,7 +14,7 @@ from sklearn.metrics import (
     r2_score,
     roc_auc_score,
 )
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import RandomizedSearchCV, train_test_split
 from sklearn.preprocessing import LabelEncoder
 
 from src.features import load_and_prepare_features
@@ -91,6 +91,16 @@ def prepare_features_for_modeling(df, encoders=None, fit=True):
     # Encode categorical features
     df, encoders = encode_categorical_features(df, categorical_cols, encoders, fit=fit)
 
+    # Create interaction features (after encoding)
+    if "hour" in df.columns and "day_of_week" in df.columns:
+        df["hour_x_day_of_week"] = df["hour"] * df["day_of_week"]
+
+    if "is_rush_hour" in df.columns and "is_weekend" in df.columns:
+        df["rush_hour_x_weekend"] = df["is_rush_hour"] * (1 - df["is_weekend"])
+
+    if "Station_encoded" in df.columns and "Line_encoded" in df.columns:
+        df["station_x_line"] = df["Station_encoded"] * df["Line_encoded"]
+
     # Select feature columns
     feature_cols = [
         # Time features
@@ -105,6 +115,17 @@ def prepare_features_for_modeling(df, encoders=None, fit=True):
         "is_weekend",
         "hour",
         "is_rush_hour",
+        # Cyclical encoding features
+        "hour_sin",
+        "hour_cos",
+        "day_of_week_sin",
+        "day_of_week_cos",
+        "month_sin",
+        "month_cos",
+        # Interaction features
+        "hour_x_day_of_week",
+        "rush_hour_x_weekend",
+        "station_x_line",
         # Weather features (if available)
         "Max Temp (°C)",
         "Min Temp (°C)",
@@ -140,7 +161,9 @@ def prepare_features_for_modeling(df, encoders=None, fit=True):
     return X, y_class, y_reg, available_features, encoders
 
 
-def train_classification_model(X_train, y_train, X_test, y_test):
+def train_classification_model(
+    X_train, y_train, X_test, y_test, tune_hyperparams=True, n_iter=30
+):
     """
     Train a Random Forest classifier to predict delay occurrence.
 
@@ -149,6 +172,8 @@ def train_classification_model(X_train, y_train, X_test, y_test):
         y_train: Training labels (delay_flag)
         X_test: Test features
         y_test: Test labels
+        tune_hyperparams: Whether to use hyperparameter tuning
+        n_iter: Number of parameter settings sampled for RandomizedSearchCV
 
     Returns:
         Trained model, predictions, metrics dictionary
@@ -157,18 +182,47 @@ def train_classification_model(X_train, y_train, X_test, y_test):
     print("Training Classification Model (Delay Prediction)")
     print("=" * 60)
 
-    # Initialize model
-    model = RandomForestClassifier(
-        n_estimators=100,
-        max_depth=20,
-        min_samples_split=10,
-        min_samples_leaf=4,
-        random_state=42,
-        n_jobs=-1,
-    )
+    if tune_hyperparams:
+        print("  Using RandomizedSearchCV for hyperparameter tuning...")
+        # Parameter distribution for hyperparameter tuning
+        param_dist = {
+            "n_estimators": [100, 200, 300, 500],
+            "max_depth": [10, 15, 20, 25, None],
+            "min_samples_split": [2, 5, 10, 20],
+            "min_samples_leaf": [1, 2, 4, 8],
+            "max_features": ["sqrt", "log2", None],
+            "bootstrap": [True, False],
+        }
 
-    print(f"Training on {len(X_train)} samples...")
-    model.fit(X_train, y_train)
+        base_model = RandomForestClassifier(random_state=42, n_jobs=-1)
+        search = RandomizedSearchCV(
+            base_model,
+            param_dist,
+            n_iter=n_iter,
+            cv=3,  # 3-fold CV for faster tuning
+            scoring="roc_auc",
+            n_jobs=-1,
+            random_state=42,
+            verbose=1,
+        )
+
+        print(f"  Searching {n_iter} parameter combinations...")
+        search.fit(X_train, y_train)
+        model = search.best_estimator_
+        print(f"\n  ✓ Best parameters: {search.best_params_}")
+        print(f"  ✓ Best CV score (AUC): {search.best_score_:.4f}")
+    else:
+        # Use default parameters
+        model = RandomForestClassifier(
+            n_estimators=100,
+            max_depth=20,
+            min_samples_split=10,
+            min_samples_leaf=4,
+            random_state=42,
+            n_jobs=-1,
+        )
+        print(f"Training on {len(X_train)} samples with default parameters...")
+        model.fit(X_train, y_train)
 
     # Predictions
     y_train_pred = model.predict(X_train)
@@ -206,7 +260,15 @@ def train_classification_model(X_train, y_train, X_test, y_test):
     return model, y_test_pred, metrics
 
 
-def train_regression_model(X_train, y_train, X_test, y_test):
+def train_regression_model(
+    X_train,
+    y_train,
+    X_test,
+    y_test,
+    use_log_transform=True,
+    tune_hyperparams=True,
+    n_iter=30,
+):
     """
     Train a Random Forest regressor to predict delay duration.
     Note: This should be trained only on delayed cases.
@@ -216,6 +278,9 @@ def train_regression_model(X_train, y_train, X_test, y_test):
         y_train: Training targets (Min Delay values)
         X_test: Test features (only delayed cases)
         y_test: Test targets
+        use_log_transform: Whether to use log-transform for delay (helps with right-skewed data)
+        tune_hyperparams: Whether to use hyperparameter tuning
+        n_iter: Number of parameter settings sampled for RandomizedSearchCV
 
     Returns:
         Trained model, predictions, metrics dictionary
@@ -224,24 +289,72 @@ def train_regression_model(X_train, y_train, X_test, y_test):
     print("Training Regression Model (Delay Duration Prediction)")
     print("=" * 60)
 
-    # Initialize model
-    model = RandomForestRegressor(
-        n_estimators=100,
-        max_depth=20,
-        min_samples_split=10,
-        min_samples_leaf=4,
-        random_state=42,
-        n_jobs=-1,
-    )
+    # Apply log-transform if requested (log(1 + delay) handles zeros and reduces right skew)
+    if use_log_transform:
+        print("  Using log-transform for delay durations...")
+        y_train_log = np.log1p(y_train)  # log(1 + delay)
+        y_test_log = np.log1p(y_test)
+    else:
+        y_train_log = y_train
+        y_test_log = y_test
 
-    print(f"Training on {len(X_train)} delayed cases...")
-    model.fit(X_train, y_train)
+    if tune_hyperparams:
+        print("  Using RandomizedSearchCV for hyperparameter tuning...")
+        # Parameter distribution optimized for regression
+        param_dist = {
+            "n_estimators": [100, 200, 300, 500],
+            "max_depth": [10, 15, 20, 25, None],
+            "min_samples_split": [5, 10, 20, 30],
+            "min_samples_leaf": [2, 4, 8, 12],
+            "max_features": ["sqrt", "log2", 0.8, None],
+            "bootstrap": [True, False],
+        }
 
-    # Predictions
-    y_train_pred = model.predict(X_train)
-    y_test_pred = model.predict(X_test)
+        base_model = RandomForestRegressor(random_state=42, n_jobs=-1)
+        search = RandomizedSearchCV(
+            base_model,
+            param_dist,
+            n_iter=n_iter,
+            cv=3,  # 3-fold CV
+            scoring="r2",
+            n_jobs=-1,
+            random_state=42,
+            verbose=1,
+        )
 
-    # Metrics
+        print(f"  Searching {n_iter} parameter combinations...")
+        search.fit(X_train, y_train_log)
+        model = search.best_estimator_
+        print(f"\n  ✓ Best parameters: {search.best_params_}")
+        print(f"  ✓ Best CV score (R²): {search.best_score_:.4f}")
+    else:
+        # Use default parameters with better regularization
+        model = RandomForestRegressor(
+            n_estimators=200,
+            max_depth=15,
+            min_samples_split=20,
+            min_samples_leaf=8,
+            max_features=0.8,
+            random_state=42,
+            n_jobs=-1,
+        )
+        print(f"Training on {len(X_train)} delayed cases with default parameters...")
+        model.fit(X_train, y_train_log)
+
+    # Predictions (in log space)
+    y_train_pred_log = model.predict(X_train)
+    y_test_pred_log = model.predict(X_test)
+
+    # Convert back to original scale if log-transform was used
+    if use_log_transform:
+        y_train_pred = np.expm1(y_train_pred_log)  # exp(pred) - 1
+        y_test_pred = np.expm1(y_test_pred_log)
+        print("  ✓ Predictions converted back from log scale")
+    else:
+        y_train_pred = y_train_pred_log
+        y_test_pred = y_test_pred_log
+
+    # Metrics (on original scale)
     train_mae = mean_absolute_error(y_train, y_train_pred)
     test_mae = mean_absolute_error(y_test, y_test_pred)
     # Calculate RMSE manually (sqrt of MSE) for compatibility
@@ -257,6 +370,7 @@ def train_regression_model(X_train, y_train, X_test, y_test):
         "test_rmse": test_rmse,
         "train_r2": train_r2,
         "test_r2": test_r2,
+        "use_log_transform": use_log_transform,
     }
 
     print("\n✓ Regression Model Training Complete")
@@ -266,6 +380,11 @@ def train_regression_model(X_train, y_train, X_test, y_test):
     print(f"  Test RMSE: {test_rmse:.2f} minutes")
     print(f"  Train R²: {train_r2:.4f}")
     print(f"  Test R²: {test_r2:.4f}")
+    if use_log_transform:
+        print("  (Trained with log-transform)")
+
+    # Store log-transform flag in model for prediction
+    model.use_log_transform = use_log_transform
 
     return model, y_test_pred, metrics
 
@@ -278,6 +397,9 @@ def train_models(
     random_state=42,
     save_models=True,
     model_dir="models",
+    tune_hyperparams=True,
+    regression_log_transform=True,
+    n_iter=30,
 ):
     """
     Main function to train both classification and regression models.
@@ -330,7 +452,12 @@ def train_models(
 
     # Train classification model
     clf_model, clf_pred, clf_metrics = train_classification_model(
-        X_train, y_class_train, X_test, y_class_test
+        X_train,
+        y_class_train,
+        X_test,
+        y_class_test,
+        tune_hyperparams=tune_hyperparams,
+        n_iter=n_iter,
     )
 
     # Prepare regression data (only delayed cases)
@@ -355,7 +482,13 @@ def train_models(
     else:
         # Train regression model
         reg_model, reg_pred, reg_metrics = train_regression_model(
-            X_train_reg, y_train_reg, X_test_reg, y_test_reg
+            X_train_reg,
+            y_train_reg,
+            X_test_reg,
+            y_test_reg,
+            use_log_transform=regression_log_transform,
+            tune_hyperparams=tune_hyperparams,
+            n_iter=n_iter,
         )
 
     # Save models if requested
