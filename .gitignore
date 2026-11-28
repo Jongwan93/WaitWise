@@ -46,19 +46,8 @@ venv.bak/
 .env
 .env.local
 
-# Model files (uncomment if you don't want to commit trained models)
-# models/*.pkl
-
-# Data files (uncomment if data files are too large or sensitive)
-# data/raw_data/
-# data/clean_data/
-
-# Evaluation outputs (generated files - can be regenerated)
-evaluation/*.png
-evaluation/*.csv
-evaluation/eda/
-# Keep markdown documentation
-!evaluation/*.md
+# Trained models
+models/
 
 # Testing
 .pytest_cache/
@@ -80,11 +69,11 @@ Thumbs.db
 *.temp
 .cache/
 
-# Streamlit
-.streamlit/
-
 # Raw downloads (re-create with: python scripts/download_data.py)
 data/raw/
 
 # Editor settings
 .cursor/
+
+# Pipeline outputs (re-create with: python scripts/build_subway_dataset.py)
+data/processed/
