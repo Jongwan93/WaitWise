@@ -1,0 +1,75 @@
+# Download all raw datasets and publish them as a GitHub Release.
+#
+# Runs on GitHub's servers twice a month (the Toronto Open Data portal has no
+# fixed refresh day), and can be started by hand from the Actions tab.
+# Each run creates a release tagged data-YYYY-MM-DD with:
+#   - waitwise-raw-data.tar.gz : the whole data/raw/ folder
+#   - manifest.txt             : sha256 and size of every file
+#
+# Fetch the newest one locally with: bash scripts/fetch_data_release.sh
+
+name: Download raw data
+
+on:
+  schedule:
+    # 12:00 UTC (07:00/08:00 Toronto) on the 1st and 15th of each month
+    - cron: "0 12 1,15 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write # required to create releases
+
+concurrency:
+  group: download-data
+  cancel-in-progress: false
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Download datasets
+        run: python scripts/download_data.py
+
+      - name: Package data
+        run: |
+          tar -czf waitwise-raw-data.tar.gz -C data raw
+          (cd data/raw && find . -type f -print0 | sort -z | xargs -0 sha256sum) > manifest.txt
+          du -h waitwise-raw-data.tar.gz
+
+      - name: Write release notes
+        run: |
+          python - <<'EOF'
+          import json
+          from pathlib import Path
+
+          raw = Path("data/raw")
+          lines = ["Automated raw data snapshot.", "", "| Dataset | Upstream last refreshed | Files |", "|---|---|---|"]
+          for meta_path in sorted(raw.rglob("_ckan_metadata.json")):
+              meta = json.loads(meta_path.read_text())
+              n_files = sum(1 for p in meta_path.parent.iterdir() if not p.name.startswith("_"))
+              lines.append(f"| {meta['name']} | {meta.get('last_refreshed', '')[:10]} | {n_files} |")
+          weather = sum(1 for _ in (raw / "weather").rglob("*.csv"))
+          lines.append(f"| weather (ECCC + Open-Meteo) | at download time | {weather} |")
+          lines += ["", "Weather data: Environment and Climate Change Canada; Open-Meteo.com (CC BY 4.0)."]
+          Path("release_notes.md").write_text("\n".join(lines) + "\n")
+          EOF
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="data-$(date -u +%Y-%m-%d)"
+          # Re-running on the same day replaces that day's release
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" \
+            waitwise-raw-data.tar.gz manifest.txt \
+            --title "Raw data $(date -u +%Y-%m-%d)" \
+            --notes-file release_notes.md \
+            --latest

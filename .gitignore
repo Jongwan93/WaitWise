@@ -82,3 +82,6 @@ Thumbs.db
 
 # Streamlit
 .streamlit/
+
+# Raw downloads (re-create with: python scripts/download_data.py)
+data/raw/
