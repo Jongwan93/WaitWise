@@ -90,7 +90,7 @@ def fetch(url, dest, force=False, retries=3):
     for attempt in range(1, retries + 1):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=300) as resp, open(tmp, "wb") as f:
+            with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as f:
                 while chunk := resp.read(1 << 20):
                     f.write(chunk)
             tmp.replace(dest)
@@ -108,7 +108,7 @@ def fetch(url, dest, force=False, retries=3):
 
 def get_json(url):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    with urllib.request.urlopen(req, timeout=60) as resp:
         return json.load(resp)
 
 

@@ -34,8 +34,19 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Check data sources
+        run: |
+          check() {
+            out=$(curl -sS -o /dev/null -m 30 -w "%{http_code} %{time_total}s" "$2" 2>&1) || true
+            echo "$1: $out"
+          }
+          check "Toronto Open Data" "https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=ttc-lrt-delay-data"
+          check "ECCC climate" "https://climate.weather.gc.ca/climate_data/bulk_data_e.html?format=csv&stationID=31688&Year=2024&Month=1&Day=1&timeframe=2"
+          check "Open-Meteo archive" "https://archive-api.open-meteo.com/v1/archive?latitude=43.65&longitude=-79.38&start_date=2024-01-01&end_date=2024-01-01&hourly=temperature_2m"
+          check "Open-Meteo forecast" "https://historical-forecast-api.open-meteo.com/v1/forecast?latitude=43.65&longitude=-79.38&start_date=2024-01-01&end_date=2024-01-01&hourly=temperature_2m"
+
       - name: Download datasets
-        run: python scripts/download_data.py
+        run: python -u scripts/download_data.py
 
       - name: Package data
         run: |
