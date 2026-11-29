@@ -16,6 +16,10 @@ Step 3: clean.
     Removes exact duplicates (kept aside with a reason) and adds cleaned
     columns: weekday from the date, minutes without placeholders, and the
     delay code description with where it came from.
+
+Step 4: validate.
+    Read-only checks on the clean table. Nothing is changed or removed;
+    each check reports how many rows need a look and why.
 """
 
 from pathlib import Path
@@ -484,4 +488,108 @@ def clean_report(df_before, clean, removed):
         "codes_not_listed": clean.loc[clean["code_status"] == "not_listed", "code"].value_counts(),
         "rows_by_code_category": clean["code_category"].value_counts(dropna=False),
         "negative_minutes": int(((clean["min_delay"] < 0) | (clean["min_gap"] < 0)).sum()),
+    }
+
+
+# -- step 4: validate ----------------------------------------------------------
+
+# Line 3 derailed on the evening of 2023-07-24 and never reopened
+LINE3_LAST_DAY = pd.Timestamp("2023-07-24")
+
+# The subway is closed overnight (about 01:30 to 06:00, 08:00 on Sundays).
+# Rows in these hours are work trains, yards or late entries, not service delays.
+OVERNIGHT_HOURS = range(2, 5)
+
+# A month with fewer rows than this share of the surrounding 12-month median
+LOW_MONTH_RATIO = 0.6
+
+# Codes used for the line-wide entry written every night at 22:00 with 0 minutes.
+# MUO until 2026-03, MUINF from 2026-04 (MUINF has no official description yet).
+ROUTINE_ENTRY_CODES = {"MUO", "MUINF"}
+
+
+def rows_by_month(clean):
+    """Rows per calendar month, with every month in the range (0 if empty)."""
+    months = clean["date"].dt.to_period("M")
+    full = pd.period_range(months.min(), months.max(), freq="M")
+    counts = months.value_counts().reindex(full, fill_value=0).sort_index()
+    out = counts.rename_axis("month").rename("rows").reset_index()
+    median = out["rows"].rolling(12, center=True, min_periods=6).median()
+    out["low"] = out["rows"] < median * LOW_MONTH_RATIO
+    return out
+
+
+def is_routine_entry(clean):
+    """The nightly 22:00 line-wide 0-minute entry (a log entry, not an incident)."""
+    at = clean["incident_at"]
+    return (
+        clean["code"].isin(ROUTINE_ENTRY_CODES)
+        & (clean["location_type"] == "line")
+        & (at.dt.hour == 22)
+        & (at.dt.minute == 0)
+        & (clean["min_delay"] == 0)
+    ).fillna(False)
+
+
+def run_checks(clean, reference_stations):
+    """
+    Return one row per check: name, rows found, result and what it means.
+
+    result is "ok" when nothing was found and "review" otherwise. A "review"
+    is not an error by itself; the note says what is expected.
+    """
+    months = rows_by_month(clean)
+    all_days = pd.date_range(clean["date"].min(), clean["date"].max(), freq="D")
+    days_per_file = clean.groupby("date")["source_file"].nunique()
+    hour = clean["incident_at"].dt.hour
+    delay, gap = clean["min_delay_clean"], clean["min_gap_clean"]
+
+    found = [
+        ("missing_months", int((months["rows"] == 0).sum()),
+         "Months with no rows at all"),
+        ("missing_days", len(all_days.difference(clean["date"].dropna().unique())),
+         "Days with no rows at all"),
+        ("low_months", int(months["low"].sum()),
+         f"Months under {LOW_MONTH_RATIO:.0%} of the surrounding 12-month median"),
+        ("dates_in_two_files", int((days_per_file > 1).sum()),
+         "Dates that appear in more than one raw file"),
+        ("stations_without_rows", len(set(reference_stations) - set(clean["station"].dropna())),
+         "Reference stations that never appear"),
+        ("line3_after_closure", int(((clean["line"] == "3") & (clean["date"] > LINE3_LAST_DAY)).sum()),
+         "Line 3 rows after it closed; likely the replacement buses or station areas"),
+        ("overnight_rows", int(hour.isin(OVERNIGHT_HOURS).sum()),
+         "Rows from 02:00 to 04:59 when the subway is closed"),
+        ("routine_nightly_entries", int(is_routine_entry(clean).sum()),
+         "Nightly 22:00 line-wide 0-minute entries (MUO, later MUINF)"),
+        ("delay_without_gap", int(((delay > 0) & (gap == 0)).sum()),
+         "Min Delay > 0 but Min Gap = 0"),
+        ("gap_smaller_than_delay", int(((gap > 0) & (gap < delay)).sum()),
+         "Min Gap is smaller than Min Delay"),
+        ("vehicle_unknown", int((clean["vehicle"] == 0).sum()),
+         "Vehicle number is 0 (not recorded)"),
+        ("vehicle_too_long", int((clean["vehicle"] > 9999).sum()),
+         "Vehicle number has more than 4 digits"),
+    ]
+    checks = pd.DataFrame(found, columns=["check", "rows", "note"])
+    checks.insert(2, "result", checks["rows"].map(lambda n: "ok" if n == 0 else "review"))
+    return checks
+
+
+def validation_tables(clean):
+    """Count tables for reviewing patterns by eye."""
+    stations = clean[clean["location_type"] == "station"]
+    delay = clean["min_delay_clean"]
+    return {
+        "rows_by_month": rows_by_month(clean),
+        "rows_by_station_year": pd.crosstab(stations["station"], stations["date"].dt.year),
+        "rows_by_hour": clean["incident_at"].dt.hour.value_counts().sort_index(),
+        "rows_by_weekday": clean["weekday"].value_counts(),
+        "rows_by_line_year": pd.crosstab(
+            clean["date"].dt.year, clean["line"].fillna("none"), margins=True
+        ),
+        "zero_delay_share_by_year": (delay == 0).groupby(clean["date"].dt.year).mean().round(3),
+        "delay_percentiles": delay.quantile([0.5, 0.9, 0.99, 0.999, 1.0]),
+        "longest_delays": clean.nlargest(10, "min_delay_clean")[
+            ["incident_at", "station_raw", "line", "code", "code_description", "min_delay_clean"]
+        ],
     }

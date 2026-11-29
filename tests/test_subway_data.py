@@ -18,6 +18,8 @@ from src.data.subway import (
     load_report,
     load_subway_raw,
     normalize_subway,
+    rows_by_month,
+    run_checks,
 )
 
 RAW_COLUMNS = [
@@ -326,3 +328,106 @@ def test_other_mode_without_source_table_raises(tmp_path):
     supplements.write_text("code,code_description,code_status,source_table,note\nZZNEW,OTHER,other_mode,,\n")
     with pytest.raises(ValueError, match="source_table"):
         load_code_supplements(supplements)
+
+
+# -- step 4: validate ----------------------------------------------------------
+
+
+def clean_rows(rows):
+    """Build step-3 style rows from dicts; missing fields get normal values."""
+    base = {
+        "incident_at": pd.Timestamp("2024-01-01 08:00"),
+        "source_file": "f.xlsx",
+        "location_type": "station",
+        "station": "Finch",
+        "line": "1",
+        "code": "MUSAN",
+        "min_delay": 5,
+        "min_delay_clean": 5,
+        "min_gap_clean": 10,
+        "vehicle": 5000,
+    }
+    df = pd.DataFrame([{**base, **row} for row in rows])
+    df["date"] = df["incident_at"].dt.normalize()
+    return df
+
+
+def check_rows(df, reference=("Finch",)):
+    return run_checks(df, list(reference)).set_index("check")["rows"]
+
+
+def test_clean_data_passes_every_check():
+    checks = run_checks(clean_rows([{}]), ["Finch"])
+    assert set(checks["result"]) == {"ok"}
+
+
+def test_missing_month_and_days_are_found():
+    df = clean_rows(
+        [{"incident_at": pd.Timestamp("2024-01-01 08:00")}, {"incident_at": pd.Timestamp("2024-03-01 08:00")}]
+    )
+    months = rows_by_month(df)
+    assert months["rows"].tolist() == [1, 0, 1]  # February is listed with 0 rows
+    rows = check_rows(df)
+    assert rows["missing_months"] == 1
+    assert rows["missing_days"] == 59  # 2024-01-02 to 2024-02-29
+
+
+def test_date_in_two_files_is_found():
+    df = clean_rows([{"source_file": "a.xlsx"}, {"source_file": "b.csv"}])
+    assert check_rows(df)["dates_in_two_files"] == 1
+
+
+def test_station_never_seen_is_found():
+    assert check_rows(clean_rows([{}]), reference=("Finch", "Union"))["stations_without_rows"] == 1
+
+
+def test_line3_only_flagged_after_closure():
+    df = clean_rows(
+        [
+            {"line": "3", "incident_at": pd.Timestamp("2023-07-24 19:00")},  # derailment day
+            {"line": "3", "incident_at": pd.Timestamp("2023-07-25 08:00")},
+        ]
+    )
+    assert check_rows(df)["line3_after_closure"] == 1
+
+
+def test_overnight_rows():
+    df = clean_rows([{"incident_at": pd.Timestamp(f"2024-01-01 {h:02d}:30")} for h in [1, 2, 4, 5]])
+    assert check_rows(df)["overnight_rows"] == 2
+
+
+def test_routine_nightly_entry_needs_every_condition():
+    routine = {
+        "incident_at": pd.Timestamp("2024-01-01 22:00"),
+        "location_type": "line",
+        "code": "MUO",
+        "min_delay": 0,
+    }
+    df = clean_rows(
+        [
+            routine,
+            {**routine, "code": "MUINF"},
+            {**routine, "incident_at": pd.Timestamp("2024-01-01 22:01")},
+            {**routine, "location_type": "station"},
+            {**routine, "min_delay": 3},
+        ]
+    )
+    assert check_rows(df)["routine_nightly_entries"] == 2
+
+
+def test_minutes_checks():
+    df = clean_rows(
+        [
+            {"min_delay_clean": 5, "min_gap_clean": 0},  # delay without gap
+            {"min_delay_clean": 8, "min_gap_clean": 4},  # gap smaller than delay
+            {"min_delay_clean": 0, "min_gap_clean": 0},  # fine
+        ]
+    )
+    rows = check_rows(df)
+    assert (rows["delay_without_gap"], rows["gap_smaller_than_delay"]) == (1, 1)
+
+
+def test_vehicle_checks():
+    df = clean_rows([{"vehicle": 0}, {"vehicle": 72537}, {"vehicle": 5401}])
+    rows = check_rows(df)
+    assert (rows["vehicle_unknown"], rows["vehicle_too_long"]) == (1, 1)

@@ -8,11 +8,11 @@ Starting with the subway, then streetcar and bus.
 
 - [x] Raw data download (TTC delay logs 2014–present, GTFS, weather)
 - [x] Automated monthly data snapshots (GitHub Actions → Releases)
-- [ ] Subway data pipeline
+- [x] Subway data pipeline
   - [x] Step 1: load all raw files into one table
   - [x] Step 2: normalize line / station / bound
   - [x] Step 3: clean duplicates and invalid values
-  - [ ] Step 4: validation report
+  - [x] Step 4: validation report
 - [ ] Subway delay model
 - [ ] Streetcar, bus
 
@@ -80,6 +80,9 @@ Each step writes its output to `data/processed/subway/` and prints a report:
 | `02_station_mapping.csv` | Every distinct raw station text and what it was matched to |
 | `03_clean.csv` | Exact duplicates removed; weekday, clean minutes, code description and status added |
 | `03_removed_rows.csv` | Every removed row, with the reason |
+| `04_checks.csv` | Validation checks (read-only): rows found and what they mean |
+| `04_rows_by_month.csv` | Rows per month, to spot missing or thin months |
+| `04_rows_by_station_year.csv` | Rows per station per year |
 
 If a station name is not matched, add a row to
 `data/reference/subway_station_aliases.csv` and run the build again.

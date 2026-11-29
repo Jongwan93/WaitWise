@@ -10,6 +10,9 @@ checked on its own:
     02_station_mapping.csv   one row per distinct raw station text -> result
     03_clean.csv             exact duplicates removed, cleaned columns added
     03_removed_rows.csv      every removed row, with the reason
+    04_checks.csv            validation checks: rows found and what they mean
+    04_rows_by_month.csv     rows per month (finds missing or thin months)
+    04_rows_by_station_year.csv  rows per station per year
 
 Usage:
     python scripts/build_subway_dataset.py
@@ -32,7 +35,9 @@ from src.data.subway import (
     load_subway_raw,
     normalize_report,
     normalize_subway,
+    run_checks,
     supplements_now_official,
+    validation_tables,
 )
 
 OUT_DIR = ROOT / "data" / "processed" / "subway"
@@ -124,10 +129,32 @@ def step3_clean(df):
     return clean
 
 
+def step4_validate(clean):
+    print_section("Step 4: validate (read-only)")
+    checks = run_checks(clean, load_station_reference()["station"])
+    tables = validation_tables(clean)
+
+    print_table("Checks", checks)
+    print_table("Rows by line and year", tables["rows_by_line_year"])
+    print_table("Rows by hour", tables["rows_by_hour"])
+    print_table("Rows by weekday", tables["rows_by_weekday"])
+    print_table("Share of 0-minute rows by year", tables["zero_delay_share_by_year"])
+    print_table("Delay minutes (percentiles)", tables["delay_percentiles"])
+    print_table("Longest delays", tables["longest_delays"])
+    months = tables["rows_by_month"]
+    print_table("Months with the fewest rows", months.nsmallest(5, "rows"))
+    print()
+
+    save(checks, "04_checks.csv")
+    save(months, "04_rows_by_month.csv")
+    save(tables["rows_by_station_year"].reset_index(), "04_rows_by_station_year.csv")
+
+
 def main():
     df = step1_load()
     df = step2_normalize(df)
-    step3_clean(df)
+    clean = step3_clean(df)
+    step4_validate(clean)
 
 
 if __name__ == "__main__":
