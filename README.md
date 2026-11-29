@@ -10,8 +10,8 @@ Starting with the subway, then streetcar and bus.
 - [x] Automated monthly data snapshots (GitHub Actions → Releases)
 - [ ] Subway data pipeline
   - [x] Step 1: load all raw files into one table
-  - [ ] Step 2: normalize line / station / bound
-  - [ ] Step 3: clean duplicates and invalid values
+  - [x] Step 2: normalize line / station / bound
+  - [x] Step 3: clean duplicates and invalid values
   - [ ] Step 4: validation report
 - [ ] Subway delay model
 - [ ] Streetcar, bus
@@ -24,16 +24,22 @@ WaitWise/
 │   └── download-data.yml       # Downloads all data twice a month, publishes a Release
 ├── data/
 │   ├── raw/                    # Raw downloads (not in git)
+│   ├── reference/              # Hand-checked lookup tables (in git)
+│   │   ├── subway_stations.csv         # Official stations from GTFS (+ Line 3)
+│   │   └── subway_station_aliases.csv  # Old names and TTC shorthand
 │   └── processed/              # Pipeline outputs (not in git)
 ├── scripts/
 │   ├── download_data.py        # Download all raw data from the original sources
 │   ├── fetch_data_release.sh   # Download the newest data Release instead
+│   ├── build_station_reference.py  # Rebuild subway_stations.csv from GTFS
 │   └── build_subway_dataset.py # Run the subway data pipeline
 ├── src/
 │   └── data/
-│       └── subway.py           # Subway pipeline steps
+│       ├── subway.py           # Subway pipeline steps
+│       └── stations.py         # Station reference and name matching
 └── tests/
-    └── test_subway_data.py
+    ├── test_subway_data.py
+    └── test_stations.py
 ```
 
 ## Setup
@@ -64,8 +70,18 @@ python scripts/download_data.py
 python scripts/build_subway_dataset.py
 ```
 
-Each step writes its output to `data/processed/subway/` (e.g. `01_loaded.csv`)
-and prints a report.
+Each step writes its output to `data/processed/subway/` and prints a report:
+
+| File | Contents |
+|---|---|
+| `01_loaded.csv` | All raw files combined, values unchanged |
+| `02_normalized.csv` | + location type, station, line, bound |
+| `02_station_mapping.csv` | Every distinct raw station text and what it was matched to |
+| `03_clean.csv` | Exact duplicates removed; weekday, clean minutes, code description added |
+| `03_removed_rows.csv` | Every removed row, with the reason |
+
+If a station name is not matched, add a row to
+`data/reference/subway_station_aliases.csv` and run the build again.
 
 ## Tests
 

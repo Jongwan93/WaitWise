@@ -3,16 +3,21 @@
 """
 Subway delay data pipeline.
 
-Step 1 (this file so far): load every raw subway delay file into one table.
+Step 1: load every raw subway delay file into one table.
+    Values are NOT changed. Station names, line codes and bounds are kept
+    exactly as the TTC wrote them. Keeping this step "load only" makes it
+    easy to prove that no rows were lost on the way in.
 
-Values are NOT changed in this step. Station names, line codes and bounds are
-kept exactly as the TTC wrote them; later steps normalize them. Keeping this
-step "load only" makes it easy to prove that no rows were lost on the way in.
+Step 2: normalize line, station and bound.
+    Adds new columns next to the raw ones; raw columns are never overwritten.
+    Station matching itself lives in src/data/stations.py.
 """
 
 from pathlib import Path
 
 import pandas as pd
+
+from src.data.stations import lines_to_value, parse_lines
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW_SUBWAY_DIR = ROOT / "data" / "raw" / "delays" / "subway"
@@ -181,3 +186,235 @@ def _date_overlap(df):
     """Dates that appear in more than one source file (possible double counting)."""
     files_per_date = df.dropna(subset=["date"]).groupby("date")["source_file"].nunique()
     return files_per_date[files_per_date > 1]
+
+
+# ---------------------------------------------------------------------------
+# Step 2: normalize line, station, bound
+# ---------------------------------------------------------------------------
+
+VALID_BOUNDS = {"N", "S", "E", "W"}
+
+NORMALIZED_COLUMNS = [
+    "location_type",
+    "station",
+    "station_to",
+    "line",
+    "line_source",
+    "line_conflict",
+    "match_method",
+    "bound",
+]
+
+
+def build_station_mapping(df, matcher):
+    """
+    Classify every distinct (station_raw, line_raw) pair once.
+
+    There are ~2,300 distinct station texts but 270k rows, so matching the
+    distinct pairs and joining back is much faster than matching every row.
+    The returned table is also saved on its own so the mapping can be
+    reviewed: one row per raw text, with how many incidents use it.
+    """
+    pairs = (
+        df.groupby(["station_raw", "line_raw"], dropna=False)
+        .size()
+        .rename("rows")
+        .reset_index()
+    )
+    results = pd.DataFrame(
+        [matcher.classify(row.station_raw, row.line_raw) for row in pairs.itertuples()]
+    )
+    mapping = pd.concat([pairs, results], axis=1)
+
+    # Line written in the Line column, e.g. "YU/BD" -> "MULTI", "95 YORK MILLS" -> NA
+    mapping["line_from_raw"] = mapping["line_raw"].map(lambda v: lines_to_value(parse_lines(v)))
+
+    # Final line: the station text is the most specific source, then the Line column
+    from_station = mapping["station_line"].notna()
+    from_raw = ~from_station & mapping["line_from_raw"].notna()
+    mapping["line"] = mapping["station_line"].where(from_station, mapping["line_from_raw"])
+    mapping["line_source"] = pd.NA
+    mapping.loc[from_station, "line_source"] = "station"
+    mapping.loc[from_raw, "line_source"] = "line_raw"
+
+    # Conflict: the Line column names one line, but the station is not on it
+    # (e.g. Line=YU with station Kipling, which is Line 2 only)
+    def conflicts(row):
+        raw_line = row.line_from_raw
+        if pd.isna(row.station) or pd.isna(raw_line) or raw_line == "MULTI":
+            return False
+        return raw_line not in matcher.station_lines[row.station]
+
+    mapping["line_conflict"] = mapping.apply(conflicts, axis=1)
+    return mapping.sort_values("rows", ascending=False, ignore_index=True)
+
+
+def normalize_subway(df, matcher):
+    """Step 2: add normalized location, line and bound columns."""
+    mapping = build_station_mapping(df, matcher)
+
+    keep = ["station_raw", "line_raw"] + [c for c in NORMALIZED_COLUMNS if c in mapping.columns]
+    out = df.merge(mapping[keep], on=["station_raw", "line_raw"], how="left", validate="many_to_one")
+    if len(out) != len(df):
+        raise RuntimeError("Row count changed while joining the station mapping")
+
+    out["bound"] = out["bound_raw"].where(out["bound_raw"].isin(VALID_BOUNDS))
+    return out, mapping
+
+
+def normalize_report(df, mapping):
+    """Summarize step 2 for review."""
+    unknown = mapping[mapping["location_type"] == "unknown"]
+    return {
+        "rows_by_location_type": df["location_type"].value_counts(),
+        "rows_by_match_method": df["match_method"].value_counts(dropna=False),
+        "rows_by_line": df["line"].value_counts(dropna=False),
+        "rows_by_line_source": df["line_source"].value_counts(dropna=False),
+        "line_conflicts": int(df["line_conflict"].sum()),
+        "rows_by_bound": df["bound"].value_counts(dropna=False),
+        "stations_found": df["station"].nunique(),
+        "top_unknown": unknown.groupby("station_raw")["rows"].sum().nlargest(20),
+        "fuzzy_matches": mapping[mapping["match_method"] == "fuzzy"][
+            ["station_raw", "station", "rows"]
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Step 3: clean
+# ---------------------------------------------------------------------------
+#
+# Rules are deliberately strict:
+#   - A row is removed only when it is an exact copy of another row in the
+#     same file and sheet (every original value identical). Removed rows are
+#     returned separately with the reason, never silently dropped.
+#   - Everything else is a new column. Original columns are never overwritten.
+
+# Every original field. Rows equal on all of these are double entries.
+DUPLICATE_KEY = [
+    "source_file",
+    "source_sheet",
+    "incident_at",
+    "day",
+    "line_raw",
+    "station_raw",
+    "bound_raw",
+    "code",
+    "min_delay",
+    "min_gap",
+    "vehicle",
+]
+
+# 999 is the largest 3-digit value and is used as a placeholder, not a
+# measured delay. The only 999-minute record (2015-02-17, Line 3, code ERHV
+# "High Voltage") is followed by no Line 3 records for the rest of the day,
+# i.e. service was most likely suspended. The disruption is real; its length
+# is unknown.
+PLACEHOLDER_MINUTES = 999
+
+# First letter of a TTC delay code; the second letter is U (subway) or R (Line 3)
+CODE_CATEGORIES = {
+    "E": "Equipment",
+    "M": "Miscellaneous",
+    "P": "Plant",
+    "S": "Security",
+    "T": "Transportation",
+}
+
+
+def fix_mojibake(text):
+    """
+    Repair text that was UTF-8, wrongly read as Latin-1, then saved again.
+
+    "SAME FAULT â\\x80\\x93 NO INTERVENTION" -> "SAME FAULT – NO INTERVENTION"
+    Text that is already fine is returned unchanged.
+    """
+    if not isinstance(text, str):
+        return text
+    try:
+        return text.encode("latin1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return text
+
+
+def load_delay_codes(raw_dir=RAW_SUBWAY_DIR):
+    """
+    Combine the two delay code tables into one: code -> description.
+
+    - code-descriptions.csv: subway codes (current list, preferred)
+    - ttc-subway-delay-codes.xlsx: older subway list plus the Line 3 (SRT)
+      list, which is missing from the CSV
+    """
+    raw_dir = Path(raw_dir)
+    csv = pd.read_csv(raw_dir / "code-descriptions.csv", dtype=str)
+    csv = pd.DataFrame(
+        {"code": csv["CODE"], "code_description": csv["DESCRIPTION"], "code_source": "csv"}
+    )
+
+    # The Excel sheet has two side-by-side tables starting on row 3:
+    # columns C-D = subway, columns G-H = Line 3
+    xlsx = pd.read_excel(raw_dir / "ttc-subway-delay-codes.xlsx", header=None, dtype=str)
+    tables = []
+    for code_col, desc_col, source in [(2, 3, "xlsx_subway"), (6, 7, "xlsx_line3")]:
+        part = xlsx.iloc[2:, [code_col, desc_col]].dropna()
+        part.columns = ["code", "code_description"]
+        part["code_source"] = source
+        tables.append(part)
+
+    codes = pd.concat([csv] + tables, ignore_index=True)
+    codes["code"] = codes["code"].str.strip()
+    codes["code_description"] = codes["code_description"].str.strip().map(fix_mojibake)
+    # Keep the first source for each code (CSV wins over the older Excel list)
+    return codes.drop_duplicates("code", keep="first").reset_index(drop=True)
+
+
+def clean_subway(df, codes):
+    """
+    Step 3: remove exact duplicates and add cleaned columns.
+
+    Returns (clean, removed). `removed` holds every dropped row plus a
+    `removal_reason` column, so nothing disappears without a record.
+    """
+    is_copy = df.duplicated(subset=DUPLICATE_KEY, keep="first")
+    removed = df[is_copy].assign(removal_reason="exact_duplicate")
+    clean = df[~is_copy].copy()
+
+    # Weekday from the date; the raw 'day' column has entry errors
+    clean["weekday"] = clean["date"].dt.day_name()
+    clean["day_mismatch"] = clean["day"].notna() & (clean["day"] != clean["weekday"])
+
+    # Placeholder minutes: keep the row (the disruption happened), drop the number
+    placeholder = (clean["min_delay"] == PLACEHOLDER_MINUTES) | (
+        clean["min_gap"] == PLACEHOLDER_MINUTES
+    )
+    clean["min_delay_placeholder"] = placeholder.fillna(False).astype(bool)
+    clean["min_delay_clean"] = clean["min_delay"].mask(clean["min_delay_placeholder"])
+    clean["min_gap_clean"] = clean["min_gap"].mask(clean["min_delay_placeholder"])
+
+    # Delay code description and category
+    clean = clean.merge(
+        codes[["code", "code_description"]], on="code", how="left", validate="many_to_one"
+    )
+    clean["code_category"] = clean["code"].str[0].map(CODE_CATEGORIES)
+
+    if len(clean) + len(removed) != len(df):
+        raise RuntimeError("Rows were lost during cleaning")
+    return clean, removed
+
+
+def clean_report(df_before, clean, removed):
+    """Summarize step 3 for review."""
+    no_description = clean["code_description"].isna()
+    return {
+        "rows_before": len(df_before),
+        "rows_after": len(clean),
+        "removed_by_reason": removed["removal_reason"].value_counts(),
+        "day_mismatch": int(clean["day_mismatch"].sum()),
+        "placeholder_rows": clean[clean["min_delay_placeholder"]][
+            ["incident_at", "station_raw", "code", "code_description", "min_delay", "min_gap"]
+        ],
+        "code_coverage": 1 - no_description.mean(),
+        "top_codes_without_description": clean.loc[no_description, "code"].value_counts().head(10),
+        "rows_by_code_category": clean["code_category"].value_counts(dropna=False),
+        "negative_minutes": int(((clean["min_delay"] < 0) | (clean["min_gap"] < 0)).sum()),
+    }

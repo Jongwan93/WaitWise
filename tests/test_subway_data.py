@@ -1,15 +1,20 @@
 # tests/test_subway_data.py
 
-"""Tests for step 1 of the subway pipeline (src/data/subway.py)."""
+"""Tests for the subway pipeline steps (src/data/subway.py)."""
 
 import pandas as pd
 import pytest
 
+from src.data.stations import StationMatcher, load_aliases, load_station_reference
 from src.data.subway import (
     LOADED_COLUMNS,
+    clean_subway,
+    fix_mojibake,
     list_subway_delay_files,
+    load_delay_codes,
     load_report,
     load_subway_raw,
+    normalize_subway,
 )
 
 RAW_COLUMNS = [
@@ -115,3 +120,148 @@ def test_report_counts_duplicates_and_day_mismatch(raw_dir):
     report = load_report(df)
     assert report["exact_duplicates"] == 1
     assert report["day_mismatch"] == 1
+
+
+# -- step 2: normalize ---------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def matcher():
+    return StationMatcher(load_station_reference(), load_aliases())
+
+
+def loaded_rows(rows):
+    """Build a small step-1 style table from (station_raw, line_raw, bound_raw)."""
+    return pd.DataFrame(rows, columns=["station_raw", "line_raw", "bound_raw"]).assign(
+        min_delay=5
+    )
+
+
+def test_normalize_keeps_row_count_and_raw_columns(matcher):
+    df = loaded_rows(
+        [
+            ("FINCH STATION", "YU", "S"),
+            ("FINCH STATION", "YU", "N"),
+            ("GREENWOOD YARD", None, None),
+            ("VARIOUS LOCATIONS", "YU", None),
+        ]
+    )
+    out, mapping = normalize_subway(df, matcher)
+    assert len(out) == len(df)
+    assert out["station_raw"].tolist() == df["station_raw"].tolist()
+    # The mapping has one row per distinct raw pair, with how many rows use it
+    finch = mapping[mapping["station_raw"] == "FINCH STATION"]
+    assert finch["rows"].tolist() == [2]
+
+
+def test_line_prefers_station_over_line_column(matcher):
+    # Warden is only on Line 2, so Line=YU is a data entry error
+    out, _ = normalize_subway(loaded_rows([("WARDEN STATION", "YU", "E")]), matcher)
+    row = out.iloc[0]
+    assert (row["line"], row["line_source"], row["line_conflict"]) == ("2", "station", True)
+
+
+def test_line_falls_back_to_line_column(matcher):
+    out, _ = normalize_subway(loaded_rows([("TORONTO TRANSIT COMMIS", "BD", None)]), matcher)
+    row = out.iloc[0]
+    assert (row["location_type"], row["line"], row["line_source"]) == ("line", "2", "line_raw")
+
+
+def test_bound_keeps_only_compass_directions(matcher):
+    df = loaded_rows([("FINCH STATION", "YU", b) for b in ["N", "S", "E", "W", "B", "5", None]])
+    out, _ = normalize_subway(df, matcher)
+    assert out["bound"].tolist()[:4] == ["N", "S", "E", "W"]
+    assert out["bound"].iloc[4:].isna().all()
+
+
+# -- step 3: clean -------------------------------------------------------------
+
+CODES = pd.DataFrame({"code": ["MUSAN", "ERHV"], "code_description": ["UNSANITARY VEHICLE", "High Voltage"]})
+
+
+def step2_rows(n=1, **overrides):
+    """Build step-2 style rows with every column clean_subway needs."""
+    base = {
+        "source_file": "f.xlsx",
+        "source_sheet": "Jan",
+        "incident_at": pd.Timestamp("2024-01-01 08:00"),  # a Monday
+        "date": pd.Timestamp("2024-01-01"),
+        "day": "Monday",
+        "line_raw": "YU",
+        "station_raw": "FINCH STATION",
+        "bound_raw": "S",
+        "code": "MUSAN",
+        "min_delay": 5,
+        "min_gap": 10,
+        "vehicle": 5000,
+    }
+    base.update(overrides)
+    df = pd.DataFrame([base] * n)
+    for col in ["min_delay", "min_gap", "vehicle"]:
+        df[col] = df[col].astype("Int64")
+    return df
+
+
+def test_exact_duplicates_are_removed_and_kept_aside():
+    df = step2_rows(3)  # three identical rows
+    clean, removed = clean_subway(df, CODES)
+    assert len(clean) == 1
+    assert len(removed) == 2
+    assert set(removed["removal_reason"]) == {"exact_duplicate"}
+
+
+def test_rows_differing_in_any_field_are_kept():
+    # Same time, station, code and vehicle but a different line: separate
+    # records of one system-wide event, not duplicates
+    df = pd.concat([step2_rows(line_raw="BD"), step2_rows(line_raw="SHP")], ignore_index=True)
+    clean, removed = clean_subway(df, CODES)
+    assert len(clean) == 2
+    assert removed.empty
+
+
+def test_same_row_in_different_sheets_is_kept():
+    df = pd.concat([step2_rows(source_sheet="Jan"), step2_rows(source_sheet="Feb")], ignore_index=True)
+    clean, removed = clean_subway(df, CODES)
+    assert len(clean) == 2
+
+
+def test_weekday_is_recomputed_and_raw_day_kept():
+    clean, _ = clean_subway(step2_rows(day="Saturday"), CODES)
+    row = clean.iloc[0]
+    assert (row["day"], row["weekday"], row["day_mismatch"]) == ("Saturday", "Monday", True)
+
+
+def test_placeholder_999_keeps_row_but_not_the_minutes():
+    clean, removed = clean_subway(step2_rows(min_delay=999, min_gap=999, code="ERHV"), CODES)
+    row = clean.iloc[0]
+    assert removed.empty
+    assert row["min_delay"] == 999  # raw value untouched
+    assert row["min_delay_placeholder"]
+    assert pd.isna(row["min_delay_clean"])
+    assert pd.isna(row["min_gap_clean"])
+
+
+def test_real_long_delays_are_kept():
+    clean, _ = clean_subway(step2_rows(min_delay=900, min_gap=906), CODES)
+    assert clean.iloc[0]["min_delay_clean"] == 900
+    assert not clean.iloc[0]["min_delay_placeholder"]
+
+
+def test_code_description_and_category():
+    df = pd.concat([step2_rows(code="MUSAN"), step2_rows(code="SUL")], ignore_index=True)
+    clean, _ = clean_subway(df, CODES)
+    assert clean["code_description"].tolist()[0] == "UNSANITARY VEHICLE"
+    assert pd.isna(clean["code_description"].tolist()[1])  # unknown code: left empty
+    assert clean["code_category"].tolist() == ["Miscellaneous", "Security"]
+
+
+def test_fix_mojibake():
+    assert fix_mojibake("SAME FAULT \u00e2\u0080\u0093 NO") == "SAME FAULT \u2013 NO"
+    assert fix_mojibake("Already fine \u2013 yes") == "Already fine \u2013 yes"
+    assert fix_mojibake("Caf\u00e9") == "Caf\u00e9"
+
+
+def test_real_code_tables_include_line3():
+    codes = load_delay_codes()
+    assert codes["code"].is_unique
+    assert codes.set_index("code").loc["ERHV", "code_description"] == "High Voltage"

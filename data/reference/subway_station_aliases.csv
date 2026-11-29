@@ -1,0 +1,25 @@
+alias,station,line,note
+BLOOR,Bloor-Yonge,1,Line 1 platform name for Bloor-Yonge
+YONGE,Bloor-Yonge,2,Line 2 platform name for Bloor-Yonge
+YONGE,Sheppard-Yonge,4,Line 4 platform name for Sheppard-Yonge
+SHEPPARD,Sheppard-Yonge,1,Line 1 name for Sheppard-Yonge
+YONGE SHEPPARD,Sheppard-Yonge,,
+DUNDAS,TMU,1,Former name
+RYERSON,TMU,1,Unofficial former name
+EGLINTON WEST,Cedarvale,1,Former name
+DOWNSVIEW,Sheppard West,1,Former name
+VMC,Vaughan Metropolitan Centre,1,
+VAUGHAN MC,Vaughan Metropolitan Centre,1,
+VAUGHAN,Vaughan Metropolitan Centre,1,
+NORTH YORK CTR,North York Centre,1,
+NORTH YORK CENTER,North York Centre,1,
+NORTH YORK,North York Centre,1,
+HWY 407,Highway 407,1,
+YORK U,York University,1,
+MAIN,Main Street,2,
+MAIN ST,Main Street,2,
+SCARB CTR,Scarborough Centre,3,
+SCARBOROUGH CTR,Scarborough Centre,3,
+SCARBOROUGH CENTER,Scarborough Centre,3,
+SCARBOROUGH TOWN CENTRE,Scarborough Centre,3,
+STC,Scarborough Centre,3,Scarborough Town Centre

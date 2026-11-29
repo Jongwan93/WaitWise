@@ -5,7 +5,11 @@ Build the cleaned subway delay dataset, one step at a time.
 
 Each step writes its output to data/processed/subway/ so it can be opened and
 checked on its own:
-    01_loaded.csv   all raw files combined, values unchanged
+    01_loaded.csv            all raw files combined, values unchanged
+    02_normalized.csv        + location type, station, line, bound
+    02_station_mapping.csv   one row per distinct raw station text -> result
+    03_clean.csv             exact duplicates removed, cleaned columns added
+    03_removed_rows.csv      every removed row, with the reason
 
 Usage:
     python scripts/build_subway_dataset.py
@@ -18,7 +22,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pandas as pd
 
-from src.data.subway import ROOT, load_report, load_subway_raw
+from src.data.stations import StationMatcher, load_aliases, load_station_reference
+from src.data.subway import (
+    ROOT,
+    clean_report,
+    clean_subway,
+    load_delay_codes,
+    load_report,
+    load_subway_raw,
+    normalize_report,
+    normalize_subway,
+)
 
 OUT_DIR = ROOT / "data" / "processed" / "subway"
 
@@ -27,35 +41,83 @@ def print_section(title):
     print(f"\n{'=' * 60}\n{title}\n{'=' * 60}")
 
 
+def print_table(title, table):
+    print(f"\n{title}:")
+    with pd.option_context("display.width", 120, "display.max_rows", 100):
+        print(table.to_string())
+
+
+def save(df, name):
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = OUT_DIR / name
+    df.to_csv(path, index=False)
+    print(f"Saved: {path.relative_to(ROOT)}")
+
+
 def step1_load():
     print_section("Step 1: load raw files")
     df = load_subway_raw()
     report = load_report(df)
 
     print(f"Total rows: {len(df):,}")
-
-    with pd.option_context("display.width", 120):
-        print("\nRows per file:")
-        print(report["rows_per_file"].to_string())
-        print("\nRows per year:")
-        print(report["rows_per_year"].to_string())
-        print("\nMissing values per column:")
-        print(report["missing_values"].to_string())
-
+    print_table("Rows per file", report["rows_per_file"])
+    print_table("Rows per year", report["rows_per_year"])
+    print_table("Missing values per column", report["missing_values"])
     print(f"\n'Day' column disagrees with the date: {report['day_mismatch']} rows")
     print(f"Exact duplicate rows: {report['exact_duplicates']}")
-    overlap = report["date_overlap_between_files"]
-    print(f"Dates found in more than one file: {len(overlap)}")
+    print(f"Dates found in more than one file: {len(report['date_overlap_between_files'])}\n")
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = OUT_DIR / "01_loaded.csv"
-    df.to_csv(out_path, index=False)
-    print(f"\nSaved: {out_path.relative_to(ROOT)}")
+    save(df, "01_loaded.csv")
     return df
 
 
+def step2_normalize(df):
+    print_section("Step 2: normalize line, station, bound")
+    matcher = StationMatcher(load_station_reference(), load_aliases())
+    df, mapping = normalize_subway(df, matcher)
+    report = normalize_report(df, mapping)
+
+    print(f"Stations found: {report['stations_found']} (reference has 75)")
+    print_table("Rows by location type", report["rows_by_location_type"])
+    print_table("Rows by match method", report["rows_by_match_method"])
+    print_table("Rows by line", report["rows_by_line"])
+    print_table("Where the line came from", report["rows_by_line_source"])
+    print(f"\nLine column disagrees with the station: {report['line_conflicts']} rows")
+    print_table("Rows by bound", report["rows_by_bound"])
+    print_table("Most common unknown locations", report["top_unknown"])
+    print_table("Fuzzy matches (check these)", report["fuzzy_matches"])
+    print()
+
+    save(df, "02_normalized.csv")
+    save(mapping, "02_station_mapping.csv")
+    return df
+
+
+def step3_clean(df):
+    print_section("Step 3: clean")
+    clean, removed = clean_subway(df, load_delay_codes())
+    report = clean_report(df, clean, removed)
+
+    print(f"Rows before: {report['rows_before']:,}")
+    print(f"Rows after:  {report['rows_after']:,}")
+    print_table("Removed rows by reason", report["removed_by_reason"])
+    print(f"\n'Day' column corrected from the date: {report['day_mismatch']} rows")
+    print(f"Negative minutes: {report['negative_minutes']} rows")
+    print_table("Placeholder minutes (length unknown)", report["placeholder_rows"])
+    print(f"\nRows with a code description: {report['code_coverage']:.1%}")
+    print_table("Most common codes without a description", report["top_codes_without_description"])
+    print_table("Rows by code category", report["rows_by_code_category"])
+    print()
+
+    save(clean, "03_clean.csv")
+    save(removed, "03_removed_rows.csv")
+    return clean
+
+
 def main():
-    step1_load()
+    df = step1_load()
+    df = step2_normalize(df)
+    step3_clean(df)
 
 
 if __name__ == "__main__":
