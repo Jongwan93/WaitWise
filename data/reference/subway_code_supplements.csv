@@ -1,0 +1,29 @@
+code,code_description,code_status,source_table,note
+MFO,OTHER,other_mode,bus,
+SFAE,ASSAULT – EMPLOYEE,other_mode,bus,
+SFAP,ASSAULT – PATRON,other_mode,bus,
+SFDP,DISORDERLY PATRON,other_mode,bus,
+SFO,OTHER,other_mode,bus,
+TFPD,TTC COLLISION – PROPERTY DAMAGE,other_mode,bus,
+ETCA,COMPRESSED AIR,other_mode,streetcar,
+MTAFR,AUTO FOUL RAIL,other_mode,streetcar,
+MTO,OTHER,other_mode,streetcar,
+MTUI,INJURIED/ILL CUSTOMER – TRANSPORTED,other_mode,streetcar,
+STAE,ASSAULT – EMPLOYEE INVOLVED,other_mode,streetcar,
+STDP,DISORDERLY PATRON,other_mode,streetcar,
+STO,OTHER,other_mode,streetcar,
+XXXXX,No code recorded,inferred,,Placeholder
+SUL,,undefined,,First seen 2026-04
+MUINF,,undefined,,First seen 2026-04
+MUSE,,undefined,,First seen 2026-05
+PUFA,,undefined,,First seen 2026-04
+MUFL,,undefined,,First seen 2026-04
+MUBIO,,undefined,,First seen 2026-06
+TRNCA,,undefined,,"Line 3 only, 2014-02 to 2023-06"
+ERTO,,undefined,,Seen once (2014-03-01)
+EUTAC,,undefined,,Seen once (2022-09-26)
+PUSIC,,undefined,,Seen once (2014-01-03)
+PUTN,,undefined,,Seen once (2016-04-01)
+SUPD,,undefined,,Seen once (2021-03-02)
+TUTD,,undefined,,Seen once (2014-04-30)
+TUAV,,undefined,,Seen once (2026-09-27)

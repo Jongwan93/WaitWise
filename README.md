@@ -26,7 +26,8 @@ WaitWise/
 │   ├── raw/                    # Raw downloads (not in git)
 │   ├── reference/              # Hand-checked lookup tables (in git)
 │   │   ├── subway_stations.csv         # Official stations from GTFS (+ Line 3)
-│   │   └── subway_station_aliases.csv  # Old names and TTC shorthand
+│   │   ├── subway_station_aliases.csv  # Old names and TTC shorthand
+│   │   └── subway_code_supplements.csv # Delay codes missing from the TTC code tables
 │   └── processed/              # Pipeline outputs (not in git)
 ├── scripts/
 │   ├── download_data.py        # Download all raw data from the original sources
@@ -77,11 +78,27 @@ Each step writes its output to `data/processed/subway/` and prints a report:
 | `01_loaded.csv` | All raw files combined, values unchanged |
 | `02_normalized.csv` | + location type, station, line, bound |
 | `02_station_mapping.csv` | Every distinct raw station text and what it was matched to |
-| `03_clean.csv` | Exact duplicates removed; weekday, clean minutes, code description added |
+| `03_clean.csv` | Exact duplicates removed; weekday, clean minutes, code description and status added |
 | `03_removed_rows.csv` | Every removed row, with the reason |
 
 If a station name is not matched, add a row to
 `data/reference/subway_station_aliases.csv` and run the build again.
+
+If the report lists codes that are in no table, add them to
+`data/reference/subway_code_supplements.csv`. `code_status` says how far each
+description can be trusted:
+
+| code_status | Meaning |
+|---|---|
+| `official` | From the TTC subway or Line 3 code tables |
+| `other_mode` | From the TTC bus or streetcar code table (`source_table`) |
+| `inferred` | Not in any TTC table; meaning worked out from the data |
+| `undefined` | Not in any TTC table; meaning unknown |
+| `not_listed` | In no table and not in the supplements file yet |
+| `missing` | No code was entered |
+
+When the TTC publishes a code that is in the supplements file, the official
+description is used and the build asks for the row to be removed.
 
 ## Tests
 

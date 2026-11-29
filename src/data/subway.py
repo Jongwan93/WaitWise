@@ -11,6 +11,11 @@ Step 1: load every raw subway delay file into one table.
 Step 2: normalize line, station and bound.
     Adds new columns next to the raw ones; raw columns are never overwritten.
     Station matching itself lives in src/data/stations.py.
+
+Step 3: clean.
+    Removes exact duplicates (kept aside with a reason) and adds cleaned
+    columns: weekday from the date, minutes without placeholders, and the
+    delay code description with where it came from.
 """
 
 from pathlib import Path
@@ -21,6 +26,7 @@ from src.data.stations import lines_to_value, parse_lines
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW_SUBWAY_DIR = ROOT / "data" / "raw" / "delays" / "subway"
+CODE_SUPPLEMENTS_PATH = ROOT / "data" / "reference" / "subway_code_supplements.csv"
 
 # Raw column name -> standard column name.
 # Columns that we will normalize later get a "_raw" suffix so it is always
@@ -337,9 +343,21 @@ def fix_mojibake(text):
         return text
 
 
-def load_delay_codes(raw_dir=RAW_SUBWAY_DIR):
+# How much a code description can be trusted:
+#   official    from the TTC subway or Line 3 code tables
+#   other_mode  from the TTC bus or streetcar code table (code used on the
+#               subway); source_table says which one
+#   inferred    not in any TTC table; meaning worked out from the data
+#   undefined   not in any TTC table; meaning unknown
+# In clean data two more values appear:
+#   not_listed  code is in neither the TTC tables nor the supplements file
+#   missing     no code was entered
+CODE_STATUSES = {"official", "other_mode", "inferred", "undefined"}
+
+
+def load_official_codes(raw_dir=RAW_SUBWAY_DIR):
     """
-    Combine the two delay code tables into one: code -> description.
+    Combine the two TTC subway code tables into one: code -> description.
 
     - code-descriptions.csv: subway codes (current list, preferred)
     - ttc-subway-delay-codes.xlsx: older subway list plus the Line 3 (SRT)
@@ -364,8 +382,49 @@ def load_delay_codes(raw_dir=RAW_SUBWAY_DIR):
     codes = pd.concat([csv] + tables, ignore_index=True)
     codes["code"] = codes["code"].str.strip()
     codes["code_description"] = codes["code_description"].str.strip().map(fix_mojibake)
+    codes["code_status"] = "official"
     # Keep the first source for each code (CSV wins over the older Excel list)
     return codes.drop_duplicates("code", keep="first").reset_index(drop=True)
+
+
+def load_code_supplements(path=CODE_SUPPLEMENTS_PATH):
+    """
+    Codes seen in the subway log but missing from the TTC subway tables.
+
+    Hand-checked file kept in git. Every row says where its meaning came
+    from (code_status) so it is never mixed up with an official description.
+    """
+    supplements = pd.read_csv(path, dtype=str, keep_default_na=False)
+    supplements["code_description"] = supplements["code_description"].replace("", pd.NA)
+    supplements["code_source"] = "supplements"
+
+    bad = set(supplements["code_status"]) - CODE_STATUSES
+    if bad:
+        raise ValueError(f"Unknown code_status in {path}: {sorted(bad)}")
+    if not supplements["code"].is_unique:
+        raise ValueError(f"Duplicate codes in {path}")
+    no_table = (supplements["code_status"] == "other_mode") & (supplements["source_table"] == "")
+    if no_table.any():
+        raise ValueError(f"other_mode codes need a source_table: {supplements.loc[no_table, 'code'].tolist()}")
+    return supplements
+
+
+def load_delay_codes(raw_dir=RAW_SUBWAY_DIR, supplements_path=CODE_SUPPLEMENTS_PATH):
+    """
+    Official codes plus supplements. If the TTC later publishes a code that is
+    also in the supplements file, the official description wins.
+    """
+    official = load_official_codes(raw_dir)
+    supplements = load_code_supplements(supplements_path)
+    codes = pd.concat([official, supplements.drop(columns=["source_table", "note"])], ignore_index=True)
+    return codes.drop_duplicates("code", keep="first").reset_index(drop=True)
+
+
+def supplements_now_official(raw_dir=RAW_SUBWAY_DIR, supplements_path=CODE_SUPPLEMENTS_PATH):
+    """Supplement codes the TTC has since defined; these rows can be removed."""
+    official = load_official_codes(raw_dir)
+    supplements = load_code_supplements(supplements_path)
+    return sorted(set(supplements["code"]) & set(official["code"]))
 
 
 def clean_subway(df, codes):
@@ -391,10 +450,15 @@ def clean_subway(df, codes):
     clean["min_delay_clean"] = clean["min_delay"].mask(clean["min_delay_placeholder"])
     clean["min_gap_clean"] = clean["min_gap"].mask(clean["min_delay_placeholder"])
 
-    # Delay code description and category
+    # Delay code description, how far it can be trusted, and category
     clean = clean.merge(
-        codes[["code", "code_description"]], on="code", how="left", validate="many_to_one"
+        codes[["code", "code_description", "code_status"]],
+        on="code",
+        how="left",
+        validate="many_to_one",
     )
+    clean["code_status"] = clean["code_status"].fillna("not_listed")
+    clean.loc[clean["code"].isna(), "code_status"] = "missing"
     clean["code_category"] = clean["code"].str[0].map(CODE_CATEGORIES)
 
     if len(clean) + len(removed) != len(df):
@@ -414,7 +478,10 @@ def clean_report(df_before, clean, removed):
             ["incident_at", "station_raw", "code", "code_description", "min_delay", "min_gap"]
         ],
         "code_coverage": 1 - no_description.mean(),
+        "rows_by_code_status": clean["code_status"].value_counts(),
         "top_codes_without_description": clean.loc[no_description, "code"].value_counts().head(10),
+        # New codes that are in no table at all: add them to the supplements file
+        "codes_not_listed": clean.loc[clean["code_status"] == "not_listed", "code"].value_counts(),
         "rows_by_code_category": clean["code_category"].value_counts(dropna=False),
         "negative_minutes": int(((clean["min_delay"] < 0) | (clean["min_gap"] < 0)).sum()),
     }

@@ -8,10 +8,13 @@ import pytest
 from src.data.stations import StationMatcher, load_aliases, load_station_reference
 from src.data.subway import (
     LOADED_COLUMNS,
+    ROOT,
     clean_subway,
     fix_mojibake,
     list_subway_delay_files,
+    load_code_supplements,
     load_delay_codes,
+    load_official_codes,
     load_report,
     load_subway_raw,
     normalize_subway,
@@ -176,7 +179,13 @@ def test_bound_keeps_only_compass_directions(matcher):
 
 # -- step 3: clean -------------------------------------------------------------
 
-CODES = pd.DataFrame({"code": ["MUSAN", "ERHV"], "code_description": ["UNSANITARY VEHICLE", "High Voltage"]})
+CODES = pd.DataFrame(
+    {
+        "code": ["MUSAN", "ERHV", "SUL"],
+        "code_description": ["UNSANITARY VEHICLE", "High Voltage", pd.NA],
+        "code_status": ["official", "official", "undefined"],
+    }
+)
 
 
 def step2_rows(n=1, **overrides):
@@ -247,12 +256,14 @@ def test_real_long_delays_are_kept():
     assert not clean.iloc[0]["min_delay_placeholder"]
 
 
-def test_code_description_and_category():
-    df = pd.concat([step2_rows(code="MUSAN"), step2_rows(code="SUL")], ignore_index=True)
+def test_code_description_status_and_category():
+    codes = ["MUSAN", "SUL", "ZZNEW", None]
+    df = pd.concat([step2_rows(code=c) for c in codes], ignore_index=True)
     clean, _ = clean_subway(df, CODES)
     assert clean["code_description"].tolist()[0] == "UNSANITARY VEHICLE"
-    assert pd.isna(clean["code_description"].tolist()[1])  # unknown code: left empty
-    assert clean["code_category"].tolist() == ["Miscellaneous", "Security"]
+    assert clean["code_description"].iloc[1:].isna().all()  # unknown meaning: left empty
+    assert clean["code_status"].tolist() == ["official", "undefined", "not_listed", "missing"]
+    assert clean["code_category"].tolist()[:2] == ["Miscellaneous", "Security"]
 
 
 def test_fix_mojibake():
@@ -265,3 +276,53 @@ def test_real_code_tables_include_line3():
     codes = load_delay_codes()
     assert codes["code"].is_unique
     assert codes.set_index("code").loc["ERHV", "code_description"] == "High Voltage"
+
+
+def test_supplements_file_is_valid():
+    supplements = load_code_supplements()
+    undefined = supplements[supplements["code_status"] == "undefined"]
+    assert undefined["code_description"].isna().all()
+    defined = supplements[supplements["code_status"] != "undefined"]
+    assert defined["code_description"].notna().all()
+
+
+def test_supplements_do_not_repeat_official_codes():
+    overlap = set(load_code_supplements()["code"]) & set(load_official_codes()["code"])
+    assert not overlap, f"Now official, remove from supplements: {overlap}"
+
+
+def test_other_mode_descriptions_match_their_table():
+    # Each other_mode row must copy its bus or streetcar table word for word
+    supplements = load_code_supplements()
+    other_mode = supplements[supplements["code_status"] == "other_mode"]
+    for mode, rows in other_mode.groupby("source_table"):
+        table = pd.read_csv(ROOT / "data" / "raw" / "delays" / mode / "code-descriptions.csv", dtype=str)
+        lookup = dict(zip(table["CODE"].str.strip(), table["DESCRIPTION"].str.strip().map(fix_mojibake)))
+        for code, description in zip(rows["code"], rows["code_description"]):
+            assert lookup.get(code) == description, f"{code} does not match the {mode} table"
+
+
+def test_official_description_wins_over_supplement(tmp_path):
+    supplements = tmp_path / "supplements.csv"
+    supplements.write_text(
+        "code,code_description,code_status,source_table,note\n"
+        "MUSAN,My guess,inferred,,\n"
+        "ZZNEW,,undefined,,\n"
+    )
+    codes = load_delay_codes(supplements_path=supplements).set_index("code")
+    assert codes.loc["MUSAN", "code_status"] == "official"
+    assert codes.loc["ZZNEW", "code_status"] == "undefined"
+
+
+def test_bad_code_status_raises(tmp_path):
+    supplements = tmp_path / "supplements.csv"
+    supplements.write_text("code,code_description,code_status,source_table,note\nZZNEW,,guess,,\n")
+    with pytest.raises(ValueError, match="guess"):
+        load_code_supplements(supplements)
+
+
+def test_other_mode_without_source_table_raises(tmp_path):
+    supplements = tmp_path / "supplements.csv"
+    supplements.write_text("code,code_description,code_status,source_table,note\nZZNEW,OTHER,other_mode,,\n")
+    with pytest.raises(ValueError, match="source_table"):
+        load_code_supplements(supplements)

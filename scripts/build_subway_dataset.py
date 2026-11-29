@@ -32,6 +32,7 @@ from src.data.subway import (
     load_subway_raw,
     normalize_report,
     normalize_subway,
+    supplements_now_official,
 )
 
 OUT_DIR = ROOT / "data" / "processed" / "subway"
@@ -105,7 +106,16 @@ def step3_clean(df):
     print(f"Negative minutes: {report['negative_minutes']} rows")
     print_table("Placeholder minutes (length unknown)", report["placeholder_rows"])
     print(f"\nRows with a code description: {report['code_coverage']:.1%}")
+    print_table("Rows by code status", report["rows_by_code_status"])
     print_table("Most common codes without a description", report["top_codes_without_description"])
+    if len(report["codes_not_listed"]):
+        print_table(
+            "Codes in no table (add to data/reference/subway_code_supplements.csv)",
+            report["codes_not_listed"],
+        )
+    now_official = supplements_now_official()
+    if now_official:
+        print(f"\nNow in the TTC tables, remove from the supplements file: {now_official}")
     print_table("Rows by code category", report["rows_by_code_category"])
     print()
 
