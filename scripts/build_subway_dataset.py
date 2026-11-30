@@ -8,7 +8,7 @@ checked on its own:
     01_loaded.csv            all raw files combined, values unchanged
     02_normalized.csv        + location type, station, line, bound
     02_station_mapping.csv   one row per distinct raw station text -> result
-    03_clean.csv             exact duplicates removed, cleaned columns added
+    03_clean.csv             exact duplicates removed, cleaned columns and flags added
     03_removed_rows.csv      every removed row, with the reason
     04_checks.csv            validation checks: rows found and what they mean
     04_rows_by_month.csv     rows per month (finds missing or thin months)
@@ -110,6 +110,7 @@ def step3_clean(df):
     print(f"\n'Day' column corrected from the date: {report['day_mismatch']} rows")
     print(f"Negative minutes: {report['negative_minutes']} rows")
     print_table("Placeholder minutes (length unknown)", report["placeholder_rows"])
+    print_table("Flagged rows (kept, marked in their own column)", report["flags"])
     print(f"\nRows with a code description: {report['code_coverage']:.1%}")
     print_table("Rows by code status", report["rows_by_code_status"])
     print_table("Most common codes without a description", report["top_codes_without_description"])

@@ -431,6 +431,40 @@ def supplements_now_official(raw_dir=RAW_SUBWAY_DIR, supplements_path=CODE_SUPPL
     return sorted(set(supplements["code"]) & set(official["code"]))
 
 
+# Line 3 derailed on the evening of 2023-07-24 and never reopened
+LINE3_LAST_DAY = pd.Timestamp("2023-07-24")
+
+# The subway is closed overnight (about 01:30 to 06:00, 08:00 on Sundays).
+# Rows in these hours are work trains, yards or late entries, not service delays.
+OVERNIGHT_HOURS = range(2, 5)
+
+# Codes used for the line-wide entry written every night at 22:00 with 0 minutes.
+# MUO until 2026-03, MUINF from 2026-04 (MUINF has no official description yet).
+ROUTINE_ENTRY_CODES = {"MUO", "MUINF"}
+
+
+def is_routine_entry(clean):
+    """The nightly 22:00 line-wide 0-minute entry (a log entry, not an incident)."""
+    at = clean["incident_at"]
+    return (
+        clean["code"].isin(ROUTINE_ENTRY_CODES)
+        & (clean["location_type"] == "line")
+        & (at.dt.hour == 22)
+        & (at.dt.minute == 0)
+        & (clean["min_delay"] == 0)
+    ).fillna(False)
+
+
+def is_overnight(clean):
+    """Rows written while the subway is closed for the night."""
+    return clean["incident_at"].dt.hour.isin(OVERNIGHT_HOURS).fillna(False)
+
+
+def is_line3_after_closure(clean):
+    """Line 3 rows after it closed (replacement buses or station areas)."""
+    return ((clean["line"] == "3") & (clean["date"] > LINE3_LAST_DAY)).fillna(False)
+
+
 def clean_subway(df, codes):
     """
     Step 3: remove exact duplicates and add cleaned columns.
@@ -452,7 +486,21 @@ def clean_subway(df, codes):
     )
     clean["min_delay_placeholder"] = placeholder.fillna(False).astype(bool)
     clean["min_delay_clean"] = clean["min_delay"].mask(clean["min_delay_placeholder"])
-    clean["min_gap_clean"] = clean["min_gap"].mask(clean["min_delay_placeholder"])
+
+    # A delay always widens the gap between trains, so Min Gap = 0 with a
+    # delay means the gap was not recorded
+    clean["min_gap_missing"] = ((clean["min_delay_clean"] > 0) & (clean["min_gap"] == 0)).fillna(False)
+    clean["min_gap_clean"] = clean["min_gap"].mask(
+        clean["min_delay_placeholder"] | clean["min_gap_missing"]
+    )
+
+    # Vehicle 0 means the vehicle was not recorded
+    clean["vehicle_clean"] = clean["vehicle"].mask(clean["vehicle"] == 0)
+
+    # Rows kept but flagged so they can be left out of incident counts
+    clean["is_routine_entry"] = is_routine_entry(clean)
+    clean["is_overnight"] = is_overnight(clean)
+    clean["is_line3_after_closure"] = is_line3_after_closure(clean)
 
     # Delay code description, how far it can be trusted, and category
     clean = clean.merge(
@@ -488,24 +536,25 @@ def clean_report(df_before, clean, removed):
         "codes_not_listed": clean.loc[clean["code_status"] == "not_listed", "code"].value_counts(),
         "rows_by_code_category": clean["code_category"].value_counts(dropna=False),
         "negative_minutes": int(((clean["min_delay"] < 0) | (clean["min_gap"] < 0)).sum()),
+        "flags": pd.Series(
+            {
+                col: int(clean[col].sum())
+                for col in [
+                    "min_gap_missing",
+                    "is_routine_entry",
+                    "is_overnight",
+                    "is_line3_after_closure",
+                ]
+            }
+            | {"vehicle_unknown": int(clean["vehicle_clean"].isna().sum())}
+        ),
     }
 
 
 # -- step 4: validate ----------------------------------------------------------
 
-# Line 3 derailed on the evening of 2023-07-24 and never reopened
-LINE3_LAST_DAY = pd.Timestamp("2023-07-24")
-
-# The subway is closed overnight (about 01:30 to 06:00, 08:00 on Sundays).
-# Rows in these hours are work trains, yards or late entries, not service delays.
-OVERNIGHT_HOURS = range(2, 5)
-
 # A month with fewer rows than this share of the surrounding 12-month median
 LOW_MONTH_RATIO = 0.6
-
-# Codes used for the line-wide entry written every night at 22:00 with 0 minutes.
-# MUO until 2026-03, MUINF from 2026-04 (MUINF has no official description yet).
-ROUTINE_ENTRY_CODES = {"MUO", "MUINF"}
 
 
 def rows_by_month(clean):
@@ -519,18 +568,6 @@ def rows_by_month(clean):
     return out
 
 
-def is_routine_entry(clean):
-    """The nightly 22:00 line-wide 0-minute entry (a log entry, not an incident)."""
-    at = clean["incident_at"]
-    return (
-        clean["code"].isin(ROUTINE_ENTRY_CODES)
-        & (clean["location_type"] == "line")
-        & (at.dt.hour == 22)
-        & (at.dt.minute == 0)
-        & (clean["min_delay"] == 0)
-    ).fillna(False)
-
-
 def run_checks(clean, reference_stations):
     """
     Return one row per check: name, rows found, result and what it means.
@@ -541,7 +578,6 @@ def run_checks(clean, reference_stations):
     months = rows_by_month(clean)
     all_days = pd.date_range(clean["date"].min(), clean["date"].max(), freq="D")
     days_per_file = clean.groupby("date")["source_file"].nunique()
-    hour = clean["incident_at"].dt.hour
     delay, gap = clean["min_delay_clean"], clean["min_gap_clean"]
 
     found = [
@@ -555,18 +591,18 @@ def run_checks(clean, reference_stations):
          "Dates that appear in more than one raw file"),
         ("stations_without_rows", len(set(reference_stations) - set(clean["station"].dropna())),
          "Reference stations that never appear"),
-        ("line3_after_closure", int(((clean["line"] == "3") & (clean["date"] > LINE3_LAST_DAY)).sum()),
-         "Line 3 rows after it closed; likely the replacement buses or station areas"),
-        ("overnight_rows", int(hour.isin(OVERNIGHT_HOURS).sum()),
-         "Rows from 02:00 to 04:59 when the subway is closed"),
+        ("line3_after_closure", int(is_line3_after_closure(clean).sum()),
+         "Line 3 rows after it closed (flagged in step 3)"),
+        ("overnight_rows", int(is_overnight(clean).sum()),
+         "Rows from 02:00 to 04:59 when the subway is closed (flagged in step 3)"),
         ("routine_nightly_entries", int(is_routine_entry(clean).sum()),
-         "Nightly 22:00 line-wide 0-minute entries (MUO, later MUINF)"),
-        ("delay_without_gap", int(((delay > 0) & (gap == 0)).sum()),
-         "Min Delay > 0 but Min Gap = 0"),
+         "Nightly 22:00 line-wide 0-minute entries, MUO then MUINF (flagged in step 3)"),
+        ("delay_without_gap", int(((delay > 0) & (clean["min_gap"] == 0)).sum()),
+         "Min Delay > 0 but Min Gap = 0 (gap set to empty in step 3)"),
         ("gap_smaller_than_delay", int(((gap > 0) & (gap < delay)).sum()),
          "Min Gap is smaller than Min Delay"),
         ("vehicle_unknown", int((clean["vehicle"] == 0).sum()),
-         "Vehicle number is 0 (not recorded)"),
+         "Vehicle number is 0 (set to empty in step 3)"),
         ("vehicle_too_long", int((clean["vehicle"] > 9999).sum()),
          "Vehicle number has more than 4 digits"),
     ]

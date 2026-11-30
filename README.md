@@ -78,7 +78,7 @@ Each step writes its output to `data/processed/subway/` and prints a report:
 | `01_loaded.csv` | All raw files combined, values unchanged |
 | `02_normalized.csv` | + location type, station, line, bound |
 | `02_station_mapping.csv` | Every distinct raw station text and what it was matched to |
-| `03_clean.csv` | Exact duplicates removed; weekday, clean minutes, code description and status added |
+| `03_clean.csv` | Exact duplicates removed; weekday, clean minutes and vehicle, code description and status, flags added |
 | `03_removed_rows.csv` | Every removed row, with the reason |
 | `04_checks.csv` | Validation checks (read-only): rows found and what they mean |
 | `04_rows_by_month.csv` | Rows per month, to spot missing or thin months |

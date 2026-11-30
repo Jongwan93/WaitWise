@@ -205,6 +205,8 @@ def step2_rows(n=1, **overrides):
         "min_delay": 5,
         "min_gap": 10,
         "vehicle": 5000,
+        "location_type": "station",
+        "line": "1",
     }
     base.update(overrides)
     df = pd.DataFrame([base] * n)
@@ -256,6 +258,47 @@ def test_real_long_delays_are_kept():
     clean, _ = clean_subway(step2_rows(min_delay=900, min_gap=906), CODES)
     assert clean.iloc[0]["min_delay_clean"] == 900
     assert not clean.iloc[0]["min_delay_placeholder"]
+
+
+def test_zero_gap_with_a_delay_becomes_empty():
+    df = pd.concat(
+        [step2_rows(min_delay=5, min_gap=0), step2_rows(min_delay=0, min_gap=0)], ignore_index=True
+    )
+    clean, _ = clean_subway(df, CODES)
+    assert clean["min_gap_missing"].tolist() == [True, False]
+    assert pd.isna(clean["min_gap_clean"].iloc[0])
+    assert clean["min_gap_clean"].iloc[1] == 0  # no delay: a 0 gap is plausible
+    assert clean["min_gap"].tolist() == [0, 0]  # raw value untouched
+
+
+def test_vehicle_zero_becomes_empty():
+    df = pd.concat([step2_rows(vehicle=0), step2_rows(vehicle=5401)], ignore_index=True)
+    clean, _ = clean_subway(df, CODES)
+    assert pd.isna(clean["vehicle_clean"].iloc[0])
+    assert clean["vehicle_clean"].iloc[1] == 5401
+    assert clean["vehicle"].tolist() == [0, 5401]
+
+
+def test_flagged_rows_are_kept():
+    df = pd.concat(
+        [
+            step2_rows(
+                incident_at=pd.Timestamp("2024-01-01 22:00"),
+                location_type="line",
+                code="MUO",
+                min_delay=0,
+            ),
+            step2_rows(incident_at=pd.Timestamp("2024-01-01 03:15")),
+            step2_rows(line="3", line_raw="SRT"),
+            step2_rows(),
+        ],
+        ignore_index=True,
+    )
+    clean, removed = clean_subway(df, CODES)
+    assert removed.empty
+    assert clean["is_routine_entry"].tolist() == [True, False, False, False]
+    assert clean["is_overnight"].tolist() == [False, True, False, False]
+    assert clean["is_line3_after_closure"].tolist() == [False, False, True, False]
 
 
 def test_code_description_status_and_category():
@@ -344,6 +387,7 @@ def clean_rows(rows):
         "code": "MUSAN",
         "min_delay": 5,
         "min_delay_clean": 5,
+        "min_gap": 10,
         "min_gap_clean": 10,
         "vehicle": 5000,
     }
@@ -418,9 +462,9 @@ def test_routine_nightly_entry_needs_every_condition():
 def test_minutes_checks():
     df = clean_rows(
         [
-            {"min_delay_clean": 5, "min_gap_clean": 0},  # delay without gap
-            {"min_delay_clean": 8, "min_gap_clean": 4},  # gap smaller than delay
-            {"min_delay_clean": 0, "min_gap_clean": 0},  # fine
+            {"min_delay_clean": 5, "min_gap": 0, "min_gap_clean": pd.NA},  # delay without gap
+            {"min_delay_clean": 8, "min_gap": 4, "min_gap_clean": 4},  # gap smaller than delay
+            {"min_delay_clean": 0, "min_gap": 0, "min_gap_clean": 0},  # fine
         ]
     )
     rows = check_rows(df)
