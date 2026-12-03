@@ -1,0 +1,17 @@
+# deploy/waitwise-collector.service
+#
+# One collector run. Started every minute by waitwise-collector.timer.
+# Installed to /etc/systemd/system/ by deploy/setup_server.sh.
+
+[Unit]
+Description=Save TTC GTFS-Realtime feed snapshots
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=waitwise
+WorkingDirectory=/opt/waitwise
+ExecStart=/usr/bin/python3 scripts/collect_realtime.py --out /srv/waitwise/realtime
+# A run must finish before the next one is due
+TimeoutStartSec=55

@@ -1,0 +1,15 @@
+# deploy/waitwise-collector.timer
+#
+# Runs waitwise-collector.service at the start of every minute.
+# If a run is still going, systemd skips the next start instead of overlapping.
+
+[Unit]
+Description=Run the TTC realtime collector every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Unit=waitwise-collector.service
+
+[Install]
+WantedBy=timers.target

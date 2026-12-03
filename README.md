@@ -13,6 +13,7 @@ Starting with the subway, then streetcar and bus.
   - [x] Step 2: normalize line / station / bound
   - [x] Step 3: clean duplicates and invalid values
   - [x] Step 4: validation report
+- [ ] Realtime feed collector (GTFS-Realtime snapshots on a small server)
 - [ ] Subway delay model
 - [ ] Streetcar, bus
 
@@ -22,25 +23,34 @@ Starting with the subway, then streetcar and bus.
 WaitWise/
 ├── .github/workflows/
 │   └── download-data.yml       # Downloads all data twice a month, publishes a Release
+├── deploy/                     # Server setup for the realtime collector
+│   ├── setup_server.sh
+│   ├── waitwise-collector.service
+│   └── waitwise-collector.timer
 ├── data/
 │   ├── raw/                    # Raw downloads (not in git)
 │   ├── reference/              # Hand-checked lookup tables (in git)
 │   │   ├── subway_stations.csv         # Official stations from GTFS (+ Line 3)
 │   │   ├── subway_station_aliases.csv  # Old names and TTC shorthand
 │   │   └── subway_code_supplements.csv # Delay codes missing from the TTC code tables
-│   └── processed/              # Pipeline outputs (not in git)
+│   ├── processed/              # Pipeline outputs (not in git)
+│   └── realtime/               # Realtime feed snapshots (not in git)
 ├── scripts/
 │   ├── download_data.py        # Download all raw data from the original sources
 │   ├── fetch_data_release.sh   # Download the newest data Release instead
+│   ├── collect_realtime.py     # Save one snapshot of every realtime feed
 │   ├── build_station_reference.py  # Rebuild subway_stations.csv from GTFS
 │   └── build_subway_dataset.py # Run the subway data pipeline
 ├── src/
 │   └── data/
 │       ├── subway.py           # Subway pipeline steps
 │       └── stations.py         # Station reference and name matching
+│   └── realtime/
+│       └── collector.py        # Realtime feed snapshots
 └── tests/
     ├── test_subway_data.py
-    └── test_stations.py
+    ├── test_stations.py
+    └── test_collector.py
 ```
 
 ## Setup
@@ -102,6 +112,20 @@ description can be trusted:
 
 When the TTC publishes a code that is in the supplements file, the official
 description is used and the build asks for the row to be removed.
+
+## Collect realtime feeds
+
+The TTC does not publish an archive of its live feeds, so they are saved here.
+Every minute the collector fetches the trip update, subway trip update,
+vehicle position and alert feeds from gtfsrt.ttc.ca and saves each one only if
+its content changed. Every fetch is logged, so gaps can be found later.
+
+```bash
+python scripts/collect_realtime.py          # one run, saves to data/realtime/
+```
+
+On a Debian/Ubuntu server, `sudo bash deploy/setup_server.sh` installs it with a
+systemd timer that runs it every minute.
 
 ## Tests
 

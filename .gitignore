@@ -77,3 +77,6 @@ data/raw/
 
 # Pipeline outputs (re-create with: python scripts/build_subway_dataset.py)
 data/processed/
+
+# Realtime feed snapshots (collected on the server)
+data/realtime/
