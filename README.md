@@ -13,8 +13,10 @@ Starting with the subway, then streetcar and bus.
   - [x] Step 2: normalize line / station / bound
   - [x] Step 3: clean duplicates and invalid values
   - [x] Step 4: validation report
-- [ ] Realtime feed collector (GTFS-Realtime snapshots on a small server)
+- [x] Realtime feed collector (GTFS-Realtime snapshots on a small server)
 - [ ] Subway delay model
+  - [x] Cell table: station-line x service day x time band
+  - [ ] Baseline
 - [ ] Streetcar, bus
 
 ## Project structure
@@ -39,6 +41,7 @@ WaitWise/
 │   ├── download_data.py        # Download all raw data from the original sources
 │   ├── fetch_data_release.sh   # Download the newest data Release instead
 │   ├── collect_realtime.py     # Save one snapshot of every realtime feed
+│   ├── build_model_cells.py    # Build the Model 1 cell table
 │   ├── build_station_reference.py  # Rebuild subway_stations.csv from GTFS
 │   └── build_subway_dataset.py # Run the subway data pipeline
 ├── src/
@@ -47,10 +50,13 @@ WaitWise/
 │       └── stations.py         # Station reference and name matching
 │   └── realtime/
 │       └── collector.py        # Realtime feed snapshots
+│   └── model/
+│       └── cells.py            # Model 1 cells and target
 └── tests/
     ├── test_subway_data.py
     ├── test_stations.py
-    └── test_collector.py
+    ├── test_collector.py
+    └── test_model_cells.py
 ```
 
 ## Setup
@@ -112,6 +118,24 @@ description can be trusted:
 
 When the TTC publishes a code that is in the supplements file, the official
 description is used and the build asks for the row to be removed.
+
+## Build the model data
+
+Model 1 predicts whether a delay of 5 minutes or more starts at a station, on
+a line, during a time band of a service day.
+
+```bash
+python scripts/build_model_cells.py
+```
+
+| File | Contents |
+|---|---|
+| `data/processed/model/subway_cells.csv` | One row per station, line, service day and time band, with incident counts and the target |
+| `data/processed/model/subway_cells_excluded.csv` | Incident rows not placed in a cell, with the reason |
+
+Time bands: `am_peak` 05–10, `midday` 10–15, `pm_peak` 15–19, `evening` 19–02.
+Rows after midnight belong to the previous service day. Line 3 (closed) and
+line-wide or between-station incidents are left out.
 
 ## Collect realtime feeds
 
