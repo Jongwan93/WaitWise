@@ -16,7 +16,8 @@ Starting with the subway, then streetcar and bus.
 - [x] Realtime feed collector (GTFS-Realtime snapshots on a small server)
 - [ ] Subway delay model
   - [x] Cell table: station-line x service day x time band
-  - [ ] Baseline
+  - [x] Baseline: past delay rates, scored on later dates
+  - [ ] First model
 - [ ] Streetcar, bus
 
 ## Project structure
@@ -42,6 +43,7 @@ WaitWise/
 │   ├── fetch_data_release.sh   # Download the newest data Release instead
 │   ├── collect_realtime.py     # Save one snapshot of every realtime feed
 │   ├── build_model_cells.py    # Build the Model 1 cell table
+│   ├── evaluate_baseline.py    # Score the Model 1 baselines
 │   ├── build_station_reference.py  # Rebuild subway_stations.csv from GTFS
 │   └── build_subway_dataset.py # Run the subway data pipeline
 ├── src/
@@ -51,12 +53,14 @@ WaitWise/
 │   └── realtime/
 │       └── collector.py        # Realtime feed snapshots
 │   └── model/
-│       └── cells.py            # Model 1 cells and target
+│       ├── cells.py            # Model 1 cells and target
+│       └── baseline.py         # Past-rate baselines and metrics
 └── tests/
     ├── test_subway_data.py
     ├── test_stations.py
     ├── test_collector.py
-    └── test_model_cells.py
+    ├── test_model_cells.py
+    └── test_baseline.py
 ```
 
 ## Setup
@@ -136,6 +140,18 @@ python scripts/build_model_cells.py
 Time bands: `am_peak` 05–10, `midday` 10–15, `pm_peak` 15–19, `evening` 19–02.
 Rows after midnight belong to the previous service day. Line 3 (closed) and
 line-wide or between-station incidents are left out.
+
+### Baseline
+
+```bash
+python scripts/evaluate_baseline.py
+```
+
+Scores past-rate baselines on later dates than they were built from: trained
+up to 2024 and scored on 2025 (validation, used to pick one), then trained up
+to 2025 and scored on 2026 (test). The picked baseline's test score is what a
+model has to beat. Results go to `baseline_scores.csv` and
+`baseline_calibration.csv` in `data/processed/model/`.
 
 ## Collect realtime feeds
 
