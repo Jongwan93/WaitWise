@@ -18,7 +18,7 @@ Starting with the subway, then streetcar and bus.
   - [x] Schedule (GTFS) database: nearby stops, routes per stop
   - [x] Daily schedule update on the server
   - [x] Live arrivals and delays (subway: countdown only)
-  - [ ] Live vehicle positions
+  - [x] Live vehicle positions and route maps (bus, streetcar)
   - [ ] API
 - [ ] App (React Native with Expo; Swift/Kotlin only where needed, e.g. home screen widgets)
 - [ ] Subway delay model (paused after the baseline)
@@ -64,7 +64,8 @@ WaitWise/
 │   ├── transit/
 │   │   ├── gtfs.py             # Schedule database and queries
 │   │   ├── gtfs_update.py      # Keep every GTFS version, pick the one for a day
-│   │   └── realtime.py         # Live arrivals and delays at a stop
+│   │   ├── realtime.py         # Live arrivals and delays at a stop
+│   │   └── vehicles.py         # Live vehicle positions and route lines
 │   └── realtime/
 │       └── collector.py        # Realtime feed snapshots
 │   └── model/
@@ -78,7 +79,8 @@ WaitWise/
     ├── test_baseline.py
     ├── test_gtfs.py
     ├── test_gtfs_update.py
-    └── test_realtime.py
+    ├── test_realtime.py
+    └── test_vehicles.py
 ```
 
 ## Setup

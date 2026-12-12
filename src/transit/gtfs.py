@@ -362,6 +362,55 @@ class Gtfs:
         return [dict(r) | {"mode": MODES.get(r["route_type"], "other")} for r in rows]
 
 
+    # -- route map -----------------------------------------------------------
+
+    def route(self, route_id):
+        """Route details, or None if the route is not in the schedule."""
+        row = self.con.execute("SELECT * FROM routes WHERE route_id = ?", (route_id,)).fetchone()
+        if row is None:
+            return None
+        return dict(row) | {"mode": MODES.get(row["route_type"], "other")}
+
+    def trip_stops(self, trip_id):
+        """Stops of a trip in order: [{stop_id, name, lat, lon, stop_sequence}]."""
+        rows = self.con.execute(
+            "SELECT s.stop_id, s.name, s.lat, s.lon, st.stop_sequence "
+            "FROM stop_times st JOIN stops s USING (stop_id) "
+            "WHERE st.trip_id = ? ORDER BY st.stop_sequence",
+            (trip_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def route_shapes(self, route_id, direction_id, min_share=0.0):
+        """
+        Lines to draw for a route direction: [{shape_id, trips, points}], most
+        used first. points is [[lat, lon], ...].
+
+        A route has many shape variants (branches, short turns, trips to and
+        from the garage); min_share keeps only those used by at least that
+        share of the direction's trips.
+        """
+        counts = self.con.execute(
+            "SELECT shape_id, COUNT(*) AS trips FROM trips "
+            "WHERE route_id = ? AND direction_id = ? GROUP BY shape_id ORDER BY trips DESC",
+            (route_id, direction_id),
+        ).fetchall()
+        total = sum(r["trips"] for r in counts)
+        shapes = []
+        for row in counts:
+            if row["trips"] < min_share * total:
+                continue
+            points = self.con.execute(
+                "SELECT lat, lon FROM shapes WHERE shape_id = ? ORDER BY seq",
+                (row["shape_id"],),
+            ).fetchall()
+            shapes.append({
+                "shape_id": row["shape_id"], "trips": row["trips"],
+                "points": [[p["lat"], p["lon"]] for p in points],
+            })
+        return shapes
+
+
 def _route_sort_key(short_name):
     """Numeric route names in number order (2 before 10), others after."""
     return (0, int(short_name), "") if short_name.isdigit() else (1, 0, short_name)
