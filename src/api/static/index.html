@@ -39,6 +39,9 @@
   .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name .to { font-weight: 400; color: var(--muted); }
   .sub.wrap { white-space: normal; }
+  .off-heading { margin: 10px 0 2px; font-size: 12px; color: var(--muted); }
+  .row.off .chip, .row.off .name, .row.off .sub { opacity: .45; }
+  .row.off .name .to, .row.off .name { color: var(--muted); }
   .dir { color: var(--text); font-weight: 600; white-space: nowrap; }
   .row .hint { font-size: 12px; margin-top: 4px; }
   .chip { display: inline-block; min-width: 30px; padding: 1px 6px; border-radius: 4px; text-align: center;
@@ -67,6 +70,21 @@
   .layer-btn:hover { border-color: var(--accent); }
   .layer-btn[aria-pressed="true"] { background: #e8f0fb; border-color: var(--accent); color: var(--text); font-weight: 600; }
   .layer-btn[aria-pressed="true"] svg { filter: none; opacity: 1; }
+  .path-btn svg { filter: none; opacity: 1; }
+  #path-view { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center;
+               background: rgba(20,24,30,.45); }
+  #path-view[hidden] { display: none; }
+  .path-panel { width: min(1100px, 94vw); height: min(820px, 90vh); display: flex; flex-direction: column;
+                background: var(--panel); border-radius: 12px; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+  .path-panel header { display: flex; align-items: center; gap: 12px; }
+  .path-panel footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 10px 16px;
+                       border-top: 1px solid var(--line); font-size: 13px; }
+  .path-panel footer a { margin-left: auto; color: var(--accent); }
+  #path-map { flex: 1; }
+  .key-line { display: inline-block; width: 22px; height: 5px; border-radius: 3px; background: #7b3fa0;
+              vertical-align: middle; margin-right: 6px; }
+  .key-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #da291c;
+             border: 2px solid #fff; box-shadow: 0 0 0 1px #ccc; vertical-align: middle; margin-right: 6px; }
   @media (max-width: 800px) {
     #app { grid-template-columns: 1fr; grid-template-rows: 55% 45%; }
     #side { border-right: none; border-bottom: 1px solid var(--line); }
@@ -106,6 +124,25 @@
   </aside>
   <div id="map"></div>
 </div>
+<div id="path-view" hidden>
+  <div class="path-panel" role="dialog" aria-modal="true" aria-labelledby="path-title">
+    <header>
+      <div class="grow">
+        <h1 id="path-title">PATH</h1>
+        <div class="hint">Underground walkways downtown, Union Station to College</div>
+      </div>
+      <button type="button" class="btn" id="path-close" title="Close (Esc)">Close</button>
+    </header>
+    <div id="path-map"></div>
+    <footer>
+      <span><i class="key-line"></i>Walkway (underground or indoor)</span>
+      <span><i class="key-dot"></i>TTC entrance</span>
+      <span class="hint">From OpenStreetMap, which may miss some links.</span>
+      <a href="https://www.toronto.ca/explore-enjoy/visitor-toronto/path-torontos-downtown-pedestrian-walkway/"
+         target="_blank" rel="noopener">Official PATH map ↗</a>
+    </footer>
+  </div>
+</div>
 
 <script>
 const REFRESH_MS = 20000;
@@ -123,10 +160,12 @@ map.attributionControl.addAttribution('Contains information licensed under the '
   '<a href="https://open.toronto.ca/open-data-licence/" target="_blank">Open Government Licence &ndash; Toronto</a>');
 const placeLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
+const stopLayer = L.layerGroup().addTo(map);
 const vehicleLayer = L.layerGroup().addTo(map);
 
 let selected = null;      // {stop_id, route_id, direction_id, short_name, headsign, stop_name, mode, color}
 let selectedRouteKey = null;
+let vehicles = [];        // positions of the selected route's vehicles, last fetched
 
 // -- helpers -----------------------------------------------------------------
 const $ = (id) => document.getElementById(id);
@@ -261,6 +300,75 @@ layerControl.onAdd = () => {
 };
 layerControl.addTo(map);
 
+// -- PATH map ----------------------------------------------------------------
+// PATH, the walkways under (and between) the buildings downtown, has its own map
+// in a window over the page: plain grey streets, the walkways, TTC entrances.
+// The tiles do not mark which walkways are PATH, so it shows every underground or
+// indoor footway, corridor and stair from Union Station up to around College.
+const PATH_PURPLE = "#7b3fa0";
+const DOWNTOWN = [[-79.3935, 43.6385], [-79.3715, 43.6625]];  // [west, south], [east, north]
+const [[WEST, SOUTH], [EAST, NORTH]] = DOWNTOWN;
+const IN_DOWNTOWN = ["within", { type: "Polygon",
+  coordinates: [[[WEST, SOUTH], [EAST, SOUTH], [EAST, NORTH], [WEST, NORTH], [WEST, SOUTH]]] }];
+const UNDERGROUND = ["all",
+  ["==", ["get", "class"], "path"],
+  ["match", ["get", "subclass"], ["footway", "corridor", "steps"], true, false],
+  ["any", ["==", ["get", "brunnel"], "tunnel"], ["==", ["get", "indoor"], 1],
+          ["!=", ["coalesce", ["get", "level"], 0], 0], ["<", ["coalesce", ["get", "layer"], 0], 0]],
+  IN_DOWNTOWN];
+let pathMap = null;
+
+function openPathMap() {
+  $("path-view").hidden = false;
+  // Open on the part of downtown the main map shows, or Union Station
+  const c = map.getCenter();
+  const inside = c.lng > WEST && c.lng < EAST && c.lat > SOUTH && c.lat < NORTH;
+  const center = inside ? [c.lng, c.lat] : [-79.3806, 43.6453];
+  if (pathMap) { pathMap.resize(); pathMap.jumpTo({ center }); return; }
+  pathMap = new maplibregl.Map({ container: "path-map", style: "https://tiles.openfreemap.org/styles/positron",
+    center, zoom: 15.5, minZoom: 14, maxZoom: 19,
+    maxBounds: [[WEST - 0.01, SOUTH - 0.008], [EAST + 0.01, NORTH + 0.008]] });
+  pathMap.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+  pathMap.on("style.load", () => {
+    const labels = pathMap.getStyle().layers.find((l) => l.type === "symbol")?.id;
+    const width = (min, max) => ["interpolate", ["exponential", 1.4], ["zoom"], 14, min, 18, max];
+    const walkway = { type: "line", source: "openmaptiles", "source-layer": "transportation", filter: UNDERGROUND,
+                      layout: { "line-join": "round", "line-cap": "round" } };
+    pathMap.addLayer({ ...walkway, id: "path-casing", paint: { "line-color": "#fff", "line-width": width(4, 12) } }, labels);
+    pathMap.addLayer({ ...walkway, id: "path-line", paint: { "line-color": PATH_PURPLE, "line-width": width(2.5, 8) } }, labels);
+    pathMap.addLayer({ id: "path-names", type: "symbol", source: "openmaptiles", "source-layer": "transportation_name",
+      minzoom: 15.5, filter: ["all", UNDERGROUND, ["has", "name"]],
+      layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": ["Noto Sans Bold"], "text-size": 11 },
+      paint: { "text-color": PATH_PURPLE, "text-halo-color": "#fff", "text-halo-width": 1.5 } });
+    pathMap.addLayer({ id: "ttc-entrances", type: "circle", source: "openmaptiles", "source-layer": "poi",
+      filter: ["all", ["==", ["get", "subclass"], "subway_entrance"], IN_DOWNTOWN],
+      paint: { "circle-color": "#da291c", "circle-stroke-color": "#fff", "circle-stroke-width": 1.5,
+               "circle-radius": ["interpolate", ["linear"], ["zoom"], 14, 3, 18, 6] } });
+    pathMap.addLayer({ id: "ttc-stations", type: "symbol", source: "openmaptiles", "source-layer": "poi",
+      filter: ["all", ["==", ["get", "class"], "railway"], ["==", ["get", "subclass"], "subway"]],
+      layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Bold"], "text-size": 12,
+                "text-variable-anchor": ["top", "bottom", "left", "right"], "text-radial-offset": 0.6 },
+      paint: { "text-color": "#da291c", "text-halo-color": "#fff", "text-halo-width": 1.5 } });
+  });
+}
+function closePathMap() { $("path-view").hidden = true; }
+
+const pathControl = L.control({ position: "topright" });
+pathControl.onAdd = () => {
+  const box = L.DomUtil.create("div", "layers");
+  box.innerHTML = `<button type="button" class="layer-btn path-btn" title="Map of PATH, the underground walkways downtown">
+    ${svg(20, 20, `<rect x=".75" y=".75" width="18.5" height="18.5" rx="4" fill="${PATH_PURPLE}"/>
+      <path d="M3.5 14h3.5V7h6v7h3.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/>`)}
+    <span>PATH map</span></button>`;
+  box.querySelector("button").onclick = openPathMap;
+  L.DomEvent.disableClickPropagation(box);
+  return box;
+};
+pathControl.addTo(map);
+$("path-close").onclick = closePathMap;
+$("path-view").onclick = (ev) => { if (ev.target === $("path-view")) closePathMap(); };  // the dimmed backdrop
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !$("path-view").hidden) closePathMap(); });
+
 function arrivalHtml(a, now) {
   const mins = Math.round((a.arrival - now) / 60);
   const when = mins <= 0 ? "<b>Due</b>" : `<b>${mins}</b> min`;
@@ -271,6 +379,10 @@ function arrivalHtml(a, now) {
     note = d >= 1 ? ` <span class="late">${d} late</span>` : d <= -1 ? ` <span class="early">${-d} early</span>` : ` <span class="ontime">on time</span>`;
   }
   return `<span class="time">${when}${note}</span>`;
+}
+// Epoch seconds -> "5:32 AM", Toronto time
+function clock(epoch) {
+  return new Date(epoch * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Toronto" });
 }
 function arrivalsHtml(data) {
   if (!data.arrivals.length) return `<span class="hint">No arrivals in the next 2 hours</span>`;
@@ -341,12 +453,13 @@ function stopLabel(stopName, place) {
 }
 // One route at one stop. With times it is a live row: highlighted when it is the selected route.
 // place: the heading the row is listed under, which the row then does not repeat.
-function routeRow(c, { place, times } = {}) {
+// off: greyed out, for a route that is not running now; note: added to the second line.
+function routeRow(c, { place, times, off = false, note } = {}) {
   const { bound, title } = describe(c.headsign);
-  const sub = [bound, stopLabel(c.stop_name, place)].filter(Boolean).map(esc).join(" · ");
+  const sub = [bound, stopLabel(c.stop_name, place), note].filter(Boolean).map(esc).join(" · ");
   const current = times != null && selected && favKey(selected) === favKey(c);
   const row = document.createElement("div");
-  row.className = "row" + (current ? " selected" : "");
+  row.className = "row" + (current ? " selected" : "") + (off ? " off" : "");
   row.title = c.headsign;
   row.innerHTML = `${chip(c)}<div class="grow"><div class="name">${title}</div>
     ${sub ? `<div class="sub">${sub}</div>` : ""}
@@ -363,11 +476,21 @@ async function openPlace(placeId, name) {
   const data = await get(`/api/places/${encodeURIComponent(placeId)}/routes`);
   $("place-section").hidden = false;
   $("place-title").textContent = name;
-  // The place is the heading, so a row names its stop only where that says more (a station's platforms)
-  $("place-routes").replaceChildren(...data.routes.map((r) => routeRow(
-    { stop_id: r.stop_id, route_id: r.route_id, direction_id: r.direction_id, short_name: r.short_name,
-      headsign: r.headsign, stop_name: r.stop_name, mode: r.mode, color: r.color },
-    { place: name })));
+  const choice = (r) => ({ stop_id: r.stop_id, route_id: r.route_id, direction_id: r.direction_id,
+    short_name: r.short_name, headsign: r.headsign, stop_name: r.stop_name, mode: r.mode, color: r.color });
+  // Routes running now first; the rest (night routes, rush-hour expresses, ...) greyed out below.
+  // The place is the heading, so a row names its stop only where that says more (a station's platforms).
+  const running = data.routes.filter((r) => r.running);
+  const off = data.routes.filter((r) => !r.running);
+  const rows = running.map((r) => routeRow(choice(r), { place: name }));
+  if (off.length) {
+    const heading = document.createElement("div");
+    heading.className = "off-heading";
+    heading.textContent = running.length ? "Not running now" : "Nothing running here now";
+    rows.push(heading, ...off.map((r) => routeRow(choice(r), { place: name, off: true,
+      note: r.next_arrival ? `next ${clock(r.next_arrival)}` : "" })));
+  }
+  $("place-routes").replaceChildren(...rows);
   $("place-section").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
@@ -397,8 +520,18 @@ async function renderFavourites() {
 async function select(c) {
   selected = c;
   history.replaceState(null, "", `#stop=${encodeURIComponent(c.stop_id)}&route=${encodeURIComponent(c.route_id)}&dir=${c.direction_id}`);
-  await Promise.all([renderSelected(), drawRoute(), drawVehicles()]);
+  const [stop] = await Promise.all([drawStop(), drawRoute(), drawVehicles(), renderSelected()]);
+  focusOn(stop);
   renderFavourites();
+}
+// Keep the selected stop in the middle and zoom out only as far as the next
+// bus or streetcar on its way there. Without one (subway, timetable only), just the stop.
+async function focusOn(stop) {
+  const data = await fetchArrivals(selected).catch(() => null);
+  const next = data?.arrivals.map((a) => vehicles.find((v) => v.vehicle_id === a.vehicle_id)).find(Boolean);
+  if (!next) return map.setView([stop.lat, stop.lon], Math.max(map.getZoom(), 16));
+  const dLat = Math.abs(next.lat - stop.lat), dLon = Math.abs(next.lon - stop.lon);
+  map.fitBounds([[stop.lat - dLat, stop.lon - dLon], [stop.lat + dLat, stop.lon + dLon]], { padding: [40, 40], maxZoom: 17 });
 }
 async function renderSelected() {
   if (!selected) return;
@@ -414,16 +547,20 @@ async function drawRoute() {
   selectedRouteKey = key;
   routeLayer.clearLayers();
   const r = await get(`/api/routes/${encodeURIComponent(selected.route_id)}?direction=${selected.direction_id}`);
-  const lines = r.shapes.map((s) => L.polyline(s.points, { color: routeColor(r), weight: 5, opacity: 0.75 }).addTo(routeLayer));
-  const stop = (await get(`/api/places/${encodeURIComponent(selected.stop_id)}/routes`)).place;
+  r.shapes.forEach((s) => L.polyline(s.points, { color: routeColor(r), weight: 5, opacity: 0.75 }).addTo(routeLayer));
+}
+async function drawStop() {
+  const { place: stop } = await get(`/api/places/${encodeURIComponent(selected.stop_id)}/routes`);
+  stopLayer.clearLayers();
   L.circleMarker([stop.lat, stop.lon], { radius: 7, color: "#000", weight: 2, fillColor: "#fff", fillOpacity: 1 })
-    .bindTooltip(stop.name).addTo(routeLayer);
-  if (lines.length) map.fitBounds(L.featureGroup(lines).getBounds(), { padding: [30, 30] });
+    .bindTooltip(stop.name).addTo(stopLayer);
+  return stop;
 }
 async function drawVehicles() {
   vehicleLayer.clearLayers();
+  vehicles = [];
   if (!selected || selected.mode === "subway") return;
-  const { vehicles } = await get(`/api/routes/${encodeURIComponent(selected.route_id)}/vehicles?direction=${selected.direction_id}`);
+  ({ vehicles } = await get(`/api/routes/${encodeURIComponent(selected.route_id)}/vehicles?direction=${selected.direction_id}`));
   const color = routeColor(selected);
   for (const v of vehicles) {
     const icon = L.divIcon({ className: "", iconSize: [22, 22],

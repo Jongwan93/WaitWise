@@ -212,16 +212,17 @@ arrivals, route map with vehicles) or http://localhost:8000/docs for the API.
 A link like `/#stop=8126&route=510&dir=0` opens with that route selected.
 
 The map is drawn from vector tiles ([OpenFreeMap](https://openfreemap.org)), so
-that footpaths, shops, bikes and traffic signals can each be switched on with the
-buttons in its corner; all four start hidden. Traffic signal locations come from
-City of Toronto Open Data (`python scripts/build_traffic_signals.py` refreshes
-them) and contain information licensed under the Open Government Licence – Toronto.
+that footpaths, shops, bikes and traffic signals can each be switched on with
+the buttons in its corner; all start hidden. "PATH map" opens a separate map of
+PATH, the underground walkways downtown. Traffic signal locations come from City of Toronto Open Data
+(`python scripts/build_traffic_signals.py` refreshes them) and contain
+information licensed under the Open Government Licence – Toronto.
 
 | Endpoint | Returns |
 |---|---|
 | `GET /api/status` | Schedule version, age and errors of each live feed |
 | `GET /api/places/nearby?lat=&lon=&radius=` | Stations and stops nearby, with modes and routes |
-| `GET /api/places/{id}/routes` | Routes, directions and boarding stops at a place |
+| `GET /api/places/{id}/routes` | Routes, directions and boarding stops at a place; which run now (`running`, `next_arrival`) |
 | `GET /api/stops/{id}/arrivals?route=&direction=` | Next arrivals; delay for bus and streetcar |
 | `GET /api/routes/{id}?direction=` | Route colour and lines to draw |
 | `GET /api/routes/{id}/vehicles?direction=` | Buses and streetcars on the route now |
