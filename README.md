@@ -268,3 +268,8 @@ pytest tests/ -v
 | Hourly weather and archived forecasts | [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) |
 
 TTC and City of Toronto data are used under the Open Government Licence – Toronto.
+
+## License
+
+The code is released under the [MIT License](LICENSE). The license covers the
+code only; the data keeps its own terms listed above.
