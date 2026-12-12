@@ -21,6 +21,8 @@ Starting with the subway, then streetcar and bus.
   - [x] Live vehicle positions and route maps (bus, streetcar)
   - [x] API and dashboard page
 - [ ] App (React Native with Expo; Swift/Kotlin only where needed, e.g. home screen widgets)
+  - [x] Favourites, nearby stops, routes at a stop with live arrivals
+  - [ ] Route map with live vehicles
 - [ ] Subway delay model (paused after the baseline)
   - [x] Cell table: station-line x service day x time band
   - [x] Baseline: past delay rates, scored on later dates
@@ -33,7 +35,7 @@ Starting with the subway, then streetcar and bus.
 WaitWise/
 ├── .github/workflows/
 │   └── download-data.yml       # Downloads all data twice a month, publishes a Release
-├── deploy/                     # Server setup for the realtime collector
+├── deploy/                     # Server setup (collector, schedule update, API)
 │   ├── setup_server.sh
 │   ├── waitwise-api.service
 │   ├── waitwise-collector.service
@@ -48,6 +50,7 @@ WaitWise/
 │   │   └── subway_code_supplements.csv # Delay codes missing from the TTC code tables
 │   ├── processed/              # Pipeline outputs (not in git)
 │   └── realtime/               # Realtime feed snapshots (not in git)
+├── mobile/                     # React Native app (Expo), see mobile/README.md
 ├── scripts/
 │   ├── download_data.py        # Download all raw data from the original sources
 │   ├── fetch_data_release.sh   # Download the newest data Release instead
@@ -219,6 +222,11 @@ copy. Arrivals come from the live feeds when there are any, otherwise from the
 timetable (`source: "schedule"`). The subway has countdowns but no delay (its
 live trip ids do not match the timetable) and no map (the TTC does not publish
 train positions).
+
+## App
+
+The React Native app is in `mobile/` (Expo, iOS and Android). See
+[mobile/README.md](mobile/README.md) to run it with Expo Go.
 
 ## Collect realtime feeds
 

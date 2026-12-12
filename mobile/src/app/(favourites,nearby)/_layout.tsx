@@ -1,0 +1,25 @@
+import { Stack } from 'expo-router';
+
+import { useTheme } from '@/hooks/use-theme';
+
+// One stack per tab; both tabs can open the same place screen.
+// Each screen sets its own title.
+export default function TabStackLayout() {
+  const theme = useTheme();
+
+  return (
+    <Stack
+      screenOptions={{
+        headerLargeTitleEnabled: true,
+        headerTransparent: false,
+        headerShadowVisible: false,
+        headerLargeTitleShadowVisible: false,
+        headerStyle: { backgroundColor: theme.background },
+        headerTitleStyle: { color: theme.text },
+        headerBackButtonDisplayMode: 'minimal',
+        contentStyle: { backgroundColor: theme.background },
+      }}>
+      <Stack.Screen name="place/[id]" options={{ headerLargeTitleEnabled: false }} />
+    </Stack>
+  );
+}
