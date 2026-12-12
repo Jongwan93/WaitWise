@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from src.transit.gtfs import Gtfs, build_database, distance_m, gtfs_seconds
+from src.transit.gtfs import Gtfs, build_database, compass_direction, distance_m, gtfs_seconds
 
 FILES = {
     "feed_info.txt": (
@@ -98,7 +98,17 @@ def test_platforms_are_grouped_under_the_station(gtfs):
     assert station["name"] == "Bloor-Yonge"
     assert station["modes"] == ["subway"]
     assert station["routes"] == ["1"]
+    assert station["directions"] == []  # a station serves every direction
     assert places[1]["modes"] == ["bus"]
+    assert places[1]["directions"] == [{"direction": "North", "routes": ["97"]}]
+
+
+def test_compass_direction():
+    assert compass_direction("North - 29 Dufferin towards Wilson Station") == "North"
+    assert compass_direction("West - 504 King") == "West"
+    assert compass_direction("towards Finch") is None
+    assert compass_direction("Northbound") is None
+    assert compass_direction(None) is None
 
 
 def test_radius_is_a_circle_not_a_box(gtfs):

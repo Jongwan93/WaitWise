@@ -38,6 +38,8 @@
   .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name .to { font-weight: 400; color: var(--muted); }
+  .sub.wrap { white-space: normal; }
+  .dir { color: var(--text); font-weight: 600; white-space: nowrap; }
   .row .hint { font-size: 12px; margin-top: 4px; }
   .chip { display: inline-block; min-width: 30px; padding: 1px 6px; border-radius: 4px; text-align: center;
           font-weight: 700; font-size: 12px; color: #fff; background: var(--bus); }
@@ -137,6 +139,14 @@ async function get(path) {
 function routeColor(r) { return r.color ? "#" + r.color : MODE_COLOR[r.mode] || "#555"; }
 function chip(r) { return `<span class="chip" style="background:${routeColor(r)}">${esc(r.short_name)}</span>`; }
 function modeBadges(modes) { return modes.map((m) => `<span class="mode ${m}">${m}</span>`).join(""); }
+const ARROW = { North: "↑", South: "↓", East: "→", West: "←" };
+// "↑ Northbound 29, 329, 929": which way the routes go from this stop, so the
+// stops on either side of a street (same name) can be told apart
+function placeRoutes(p) {
+  if (!p.directions?.length) return p.routes.map(esc).join(", ");
+  return p.directions.map((g) => `<span class="dir">${ARROW[g.direction]} ${g.direction}bound</span> ${g.routes.map(esc).join(", ")}`)
+    .join(" · ");
+}
 function favKey(f) { return `${f.stop_id}|${f.route_id}|${f.direction_id}`; }
 function loadFavs() { try { return JSON.parse(localStorage.getItem(FAV_KEY)) || []; } catch { return []; } }
 function saveFavs(favs) { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); }
@@ -296,13 +306,14 @@ async function loadNearby(lat, lon) {
   L.circle([lat, lon], { radius: 400, color: "#0b5cad", weight: 1, fillOpacity: 0.04 }).addTo(placeLayer);
   $("nearby").innerHTML = places.length ? "" : `<span class="hint">No stops within 400 m</span>`;
   for (const p of places) {
+    const bound = (p.directions ?? []).map((g) => `${ARROW[g.direction]} ${g.direction}bound`).join(", ");
     const marker = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: "", html: `<div class="place-dot"></div>`, iconSize: [12, 12] }) })
-      .bindTooltip(p.name).addTo(placeLayer);
+      .bindTooltip(bound ? `${esc(p.name)}<br>${bound}` : esc(p.name)).addTo(placeLayer);
     marker.on("click", () => openPlace(p.id, p.name));
     const row = document.createElement("div");
     row.className = "row";
     row.innerHTML = `<div class="grow"><div class="name">${esc(p.name)}</div>
-      <div class="sub">${modeBadges(p.modes)} ${p.routes.map(esc).join(", ")}</div></div>
+      <div class="sub wrap">${modeBadges(p.modes)} ${placeRoutes(p)}</div></div>
       <span class="dist">${p.distance_m} m</span>`;
     row.onclick = () => openPlace(p.id, p.name);
     $("nearby").appendChild(row);

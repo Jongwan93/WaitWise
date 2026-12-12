@@ -13,6 +13,8 @@ export type Place = {
   distance_m: number;
   modes: Mode[];
   routes: string[];
+  /** Which way the routes go from this stop, largest group first; empty for a station. */
+  directions?: { direction: 'North' | 'South' | 'East' | 'West'; routes: string[] }[];
 };
 
 export type PlaceRoute = {

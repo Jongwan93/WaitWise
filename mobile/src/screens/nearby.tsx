@@ -68,8 +68,18 @@ export function Nearby() {
             </Text>
             <View style={styles.meta}>
               <ModeBadges modes={item.modes} />
-              <Text style={[styles.routes, { color: theme.textSecondary }]} numberOfLines={1}>
-                {item.routes.join(', ')}
+              <Text style={[styles.routes, { color: theme.textSecondary }]} numberOfLines={2}>
+                {item.directions?.length
+                  ? item.directions.map((g, i) => (
+                      <Text key={g.direction}>
+                        {i > 0 ? ' · ' : ''}
+                        <Text style={[styles.direction, { color: theme.text }]}>
+                          {ARROW[g.direction]} {g.direction}bound
+                        </Text>{' '}
+                        {g.routes.join(', ')}
+                      </Text>
+                    ))
+                  : item.routes.join(', ')}
               </Text>
             </View>
           </View>
@@ -89,6 +99,9 @@ export function Nearby() {
   );
 }
 
+// Which way the routes go, so the stops on either side of a street (same name) can be told apart
+const ARROW = { North: '↑', South: '↓', East: '→', West: '←' } as const;
+
 const styles = StyleSheet.create({
   list: {
     gap: Spacing.two,
@@ -104,5 +117,6 @@ const styles = StyleSheet.create({
   name: { fontSize: 16, fontWeight: '600' },
   meta: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   routes: { flex: 1, fontSize: 13 },
+  direction: { fontWeight: '600' },
   distance: { fontSize: 13, fontVariant: ['tabular-nums'] },
 });

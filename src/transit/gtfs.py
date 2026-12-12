@@ -31,6 +31,8 @@ from pathlib import Path
 # GTFS route_type -> app mode. Lines 5 and 6 (light rail) have route_type 0.
 MODES = {0: "streetcar", 1: "subway", 3: "bus"}
 
+COMPASS = ("North", "South", "East", "West")
+
 SCHEMA = """
 CREATE TABLE feed_info (
     publisher TEXT, start_date TEXT, end_date TEXT, version TEXT
@@ -101,6 +103,12 @@ def _float_or_none(value):
 
 def _none_if_empty(value):
     return value or None
+
+
+def compass_direction(headsign):
+    """"North - 29 Dufferin towards Wilson Station" -> "North". Subway headsigns have none."""
+    first = (headsign or "").split(" - ", 1)[0]
+    return first if first in COMPASS and first != headsign else None
 
 
 def gtfs_seconds(value):
@@ -219,7 +227,13 @@ class Gtfs:
         Stations and stops within radius_m, nearest first.
 
         Each place: id, name, lat, lon, distance_m, modes (sorted), routes
-        (short names, sorted). Platforms are grouped under their station.
+        (short names, sorted) and directions. Platforms are grouped under their
+        station.
+
+        directions tells apart the stops on each side of a street, which share a
+        name: [{"direction": "North", "routes": ["29", "929"]}, ...], the largest
+        group first. A route serving the stop both ways is in both groups. It is
+        empty for a station, which serves every direction.
         """
         dlat = radius_m / 111_320
         dlon = radius_m / (111_320 * math.cos(math.radians(lat)))
@@ -228,7 +242,7 @@ class Gtfs:
             SELECT COALESCE(p.stop_id, s.stop_id) AS place_id,
                    COALESCE(p.name, s.name) AS name,
                    COALESCE(p.lat, s.lat) AS lat, COALESCE(p.lon, s.lon) AS lon,
-                   r.short_name, r.route_type
+                   s.parent_station, r.short_name, r.route_type, sr.headsign
             FROM stops s
             JOIN stop_routes sr ON sr.stop_id = s.stop_id
             JOIN routes r ON r.route_id = sr.route_id
@@ -244,16 +258,24 @@ class Gtfs:
                 "id": row["place_id"], "name": row["name"],
                 "lat": row["lat"], "lon": row["lon"],
                 "distance_m": round(distance_m(lat, lon, row["lat"], row["lon"])),
-                "modes": set(), "routes": set(),
+                "modes": set(), "routes": set(), "directions": {},
+                "station": row["parent_station"] is not None,
             })
             place["modes"].add(MODES.get(row["route_type"], "other"))
             place["routes"].add(row["short_name"])
+            direction = compass_direction(row["headsign"])
+            if direction:
+                place["directions"].setdefault(direction, set()).add(row["short_name"])
 
         nearby = [p for p in places.values() if p["distance_m"] <= radius_m]
         nearby.sort(key=lambda p: p["distance_m"])
         for place in nearby:
             place["modes"] = sorted(place["modes"])
             place["routes"] = sorted(place["routes"], key=_route_sort_key)
+            groups = [] if place.pop("station") else place["directions"].items()
+            place["directions"] = sorted(
+                ({"direction": d, "routes": sorted(r, key=_route_sort_key)} for d, r in groups),
+                key=lambda g: (-len(g["routes"]), COMPASS.index(g["direction"])))
         return nearby[:limit]
 
     def place_routes(self, place_id):
