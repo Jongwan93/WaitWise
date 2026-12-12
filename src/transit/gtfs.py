@@ -277,6 +277,91 @@ class Gtfs:
         return result
 
 
+    # -- schedule lookups used for live arrivals ------------------------------
+
+    def services_on(self, day):
+        """service_ids running on a date (calendar plus calendar_dates exceptions)."""
+        ymd = day.strftime("%Y%m%d")
+        weekday = day.strftime("%A").lower()
+        rows = self.con.execute(
+            f"SELECT service_id FROM calendar WHERE {weekday} = 1 "
+            "AND start_date <= ? AND end_date >= ?",
+            (ymd, ymd),
+        ).fetchall()
+        services = {r[0] for r in rows}
+        for service_id, kind in self.con.execute(
+            "SELECT service_id, exception_type FROM calendar_dates WHERE date = ?", (ymd,)
+        ):
+            if kind == 1:
+                services.add(service_id)
+            elif kind == 2:
+                services.discard(service_id)
+        return services
+
+    def trips(self, trip_ids):
+        """trip_id -> {route_id, direction_id, headsign, mode} for the ids that exist."""
+        trip_ids = list(set(trip_ids))
+        found = {}
+        for start in range(0, len(trip_ids), 500):
+            chunk = trip_ids[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            for row in self.con.execute(
+                f"SELECT t.trip_id, t.route_id, t.direction_id, t.headsign, r.route_type "
+                f"FROM trips t JOIN routes r USING (route_id) WHERE t.trip_id IN ({marks})",
+                chunk,
+            ):
+                found[row["trip_id"]] = dict(row) | {"mode": MODES.get(row["route_type"], "other")}
+        return found
+
+    def scheduled_seconds(self, trip_id, stop_id, stop_sequence=None):
+        """
+        Scheduled arrival at a stop, in seconds after the service day starts.
+
+        Uses stop_sequence when it points at this stop, otherwise the trip's
+        first visit to the stop. None if the trip or stop is not in the schedule.
+        """
+        if stop_sequence is not None:
+            row = self.con.execute(
+                "SELECT stop_id, arrival, departure FROM stop_times "
+                "WHERE trip_id = ? AND stop_sequence = ?",
+                (trip_id, stop_sequence),
+            ).fetchone()
+            if row is not None and row["stop_id"] == stop_id:
+                return row["arrival"] if row["arrival"] is not None else row["departure"]
+        row = self.con.execute(
+            "SELECT arrival, departure FROM stop_times WHERE trip_id = ? AND stop_id = ? "
+            "ORDER BY stop_sequence LIMIT 1",
+            (trip_id, stop_id),
+        ).fetchone()
+        if row is None:
+            return None
+        return row["arrival"] if row["arrival"] is not None else row["departure"]
+
+    def scheduled_at_stop(self, stop_id, service_ids, from_seconds, to_seconds):
+        """
+        Scheduled visits to a stop between two times of one service day.
+
+        Returns rows with trip_id, route_id, direction_id, headsign, arrival
+        (seconds after the service day starts), oldest first.
+        """
+        if not service_ids:
+            return []
+        services = list(service_ids)
+        marks = ",".join("?" * len(services))
+        rows = self.con.execute(
+            f"""
+            SELECT st.trip_id, t.route_id, t.direction_id, t.headsign, r.route_type,
+                   COALESCE(st.arrival, st.departure) AS arrival
+            FROM stop_times st JOIN trips t USING (trip_id) JOIN routes r USING (route_id)
+            WHERE st.stop_id = ? AND st.arrival BETWEEN ? AND ?
+              AND t.service_id IN ({marks})
+            ORDER BY st.arrival
+            """,
+            [stop_id, from_seconds, to_seconds, *services],
+        ).fetchall()
+        return [dict(r) | {"mode": MODES.get(r["route_type"], "other")} for r in rows]
+
+
 def _route_sort_key(short_name):
     """Numeric route names in number order (2 before 10), others after."""
     return (0, int(short_name), "") if short_name.isdigit() else (1, 0, short_name)
