@@ -1,0 +1,24 @@
+# deploy/waitwise-api.service
+#
+# The WaitWise API and dashboard on port 8000.
+# Installed to /etc/systemd/system/ by deploy/setup_server.sh.
+
+[Unit]
+Description=WaitWise API
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=waitwise
+WorkingDirectory=/opt/waitwise
+Environment=WAITWISE_GTFS_DIR=/srv/waitwise/gtfs
+ExecStart=/opt/waitwise-venv/bin/uvicorn src.api.app:app --host 0.0.0.0 --port 8000
+# Restart if it crashes (e.g. started before the first schedule was built)
+Restart=always
+RestartSec=30
+# The server has 1 GB of memory; keep room for the collector and the GTFS build
+MemoryMax=500M
+
+[Install]
+WantedBy=multi-user.target

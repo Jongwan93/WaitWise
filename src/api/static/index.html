@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WaitWise dashboard</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2228; --muted: #6b7480; --line: #e3e6ea;
+    --late: #c62828; --early: #1565c0; --ok: #2e7d32; --accent: #0b5cad;
+    --subway: #f2c200; --streetcar: #da291c; --bus: #2b6cb0;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+               color: var(--text); background: var(--bg); }
+  #app { display: grid; grid-template-columns: 380px 1fr; height: 100%; }
+  #side { overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); }
+  #map { height: 100%; }
+  header { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0; font-size: 18px; }
+  #status { margin-top: 4px; color: var(--muted); font-size: 12px; }
+  #status .warn { color: var(--late); }
+  section { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .hint { color: var(--muted); font-size: 13px; }
+  button { font: inherit; cursor: pointer; }
+  .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 5px 10px; }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .row { display: flex; align-items: center; gap: 8px; padding: 8px; margin: 0 -8px; border-radius: 6px; cursor: pointer; }
+  .row:hover { background: var(--bg); }
+  .row.selected { background: #e8f0fb; }
+  .grow { flex: 1; min-width: 0; }
+  .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip { display: inline-block; min-width: 30px; padding: 1px 6px; border-radius: 4px; text-align: center;
+          font-weight: 700; font-size: 12px; color: #fff; background: var(--bus); }
+  .mode { display: inline-block; padding: 0 5px; border-radius: 3px; font-size: 11px; font-weight: 600; margin-right: 3px; }
+  .mode.subway { background: var(--subway); color: #000; }
+  .mode.streetcar { background: var(--streetcar); color: #fff; }
+  .mode.bus { background: var(--bus); color: #fff; }
+  .star { border: none; background: none; font-size: 18px; color: #b0b6bd; padding: 0 4px; }
+  .star.on { color: #e0a800; }
+  .times { display: flex; gap: 10px; margin-top: 2px; flex-wrap: wrap; }
+  .time { font-size: 12px; }
+  .time b { font-size: 15px; }
+  .late { color: var(--late); } .early { color: var(--early); } .ontime { color: var(--ok); }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+  .dist { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .veh { width: 22px; height: 22px; border-radius: 50%; background: var(--c); border: 2px solid #fff;
+         box-shadow: 0 1px 3px rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
+  .veh span { color: #fff; font-size: 10px; line-height: 1; display: block; }
+  .place-dot { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 3px solid var(--accent); }
+  @media (max-width: 800px) {
+    #app { grid-template-columns: 1fr; grid-template-rows: 55% 45%; }
+    #side { border-right: none; border-bottom: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <header>
+      <h1>WaitWise</h1>
+      <div id="status">Loading…</div>
+    </header>
+    <section>
+      <h2>Favourites</h2>
+      <div id="favourites" class="hint">Star a route at a stop to keep it here.</div>
+    </section>
+    <section id="selected-section" hidden>
+      <h2>Selected</h2>
+      <div id="selected"></div>
+    </section>
+    <section id="place-section" hidden>
+      <h2 id="place-title">Routes</h2>
+      <div id="place-routes"></div>
+    </section>
+    <section>
+      <h2>Nearby</h2>
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px">
+        <button class="btn" id="locate">Use my location</button>
+        <span class="hint">or click the map</span>
+      </div>
+      <div id="nearby"></div>
+    </section>
+  </aside>
+  <div id="map"></div>
+</div>
+
+<script>
+const REFRESH_MS = 20000;
+const FAV_KEY = "waitwise.favourites";
+const MODE_COLOR = { subway: "#f2c200", streetcar: "#da291c", bus: "#2b6cb0" };
+
+const map = L.map("map").setView([43.6453, -79.3806], 15);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors",
+}).addTo(map);
+const placeLayer = L.layerGroup().addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+const vehicleLayer = L.layerGroup().addTo(map);
+
+let selected = null;      // {stop_id, route_id, direction_id, short_name, headsign, stop_name, mode, color}
+let selectedRouteKey = null;
+
+// -- helpers -----------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+async function get(path) {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error(`${res.status} ${path}`);
+  return res.json();
+}
+function routeColor(r) { return r.color ? "#" + r.color : MODE_COLOR[r.mode] || "#555"; }
+function chip(r) { return `<span class="chip" style="background:${routeColor(r)}">${esc(r.short_name)}</span>`; }
+function modeBadges(modes) { return modes.map((m) => `<span class="mode ${m}">${m}</span>`).join(""); }
+function favKey(f) { return `${f.stop_id}|${f.route_id}|${f.direction_id}`; }
+function loadFavs() { try { return JSON.parse(localStorage.getItem(FAV_KEY)) || []; } catch { return []; } }
+function saveFavs(favs) { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); }
+function isFav(c) { return loadFavs().some((f) => favKey(f) === favKey(c)); }
+
+function arrivalHtml(a, now) {
+  const mins = Math.round((a.arrival - now) / 60);
+  const when = mins <= 0 ? "<b>Due</b>" : `<b>${mins}</b> min`;
+  let note = "";
+  if (a.source === "schedule") note = ` <span class="tag">timetable</span>`;
+  else if (a.delay_seconds != null) {
+    const d = Math.round(a.delay_seconds / 60);
+    note = d >= 1 ? ` <span class="late">${d} late</span>` : d <= -1 ? ` <span class="early">${-d} early</span>` : ` <span class="ontime">on time</span>`;
+  }
+  return `<span class="time">${when}${note}</span>`;
+}
+function arrivalsHtml(data) {
+  if (!data.arrivals.length) return `<span class="hint">No arrivals in the next 2 hours</span>`;
+  return data.arrivals.map((a) => arrivalHtml(a, data.now)).join("");
+}
+async function fetchArrivals(c, limit = 3) {
+  return get(`/api/stops/${encodeURIComponent(c.stop_id)}/arrivals?route=${encodeURIComponent(c.route_id)}&direction=${c.direction_id}&limit=${limit}`);
+}
+
+// -- status ------------------------------------------------------------------
+async function loadStatus() {
+  try {
+    const s = await get("/api/status");
+    const g = s.gtfs;
+    const parts = [`Schedule ${esc(g.version)} (to ${g.end_date.slice(0, 4)}-${g.end_date.slice(4, 6)}-${g.end_date.slice(6)})`];
+    if (g.stale) parts.push(`<span class="warn">schedule out of date</span>`);
+    const tu = s.feeds.trip_updates;
+    parts.push(tu.age_seconds == null ? `<span class="warn">no live data yet</span>` : `live data ${tu.age_seconds}s ago`);
+    for (const [name, f] of Object.entries(s.feeds)) {
+      if (f.error) parts.push(`<span class="warn">${esc(name)}: ${esc(f.error)}</span>`);
+    }
+    if (s.feeds.subway_trip_updates.entities === 0) parts.push(`subway feed empty (timetable shown)`);
+    $("status").innerHTML = parts.join(" · ");
+  } catch (e) {
+    $("status").innerHTML = `<span class="warn">Server not reachable</span>`;
+  }
+}
+
+// -- nearby ------------------------------------------------------------------
+async function loadNearby(lat, lon) {
+  const { places } = await get(`/api/places/nearby?lat=${lat}&lon=${lon}&radius=400&limit=15`);
+  placeLayer.clearLayers();
+  L.circle([lat, lon], { radius: 400, color: "#0b5cad", weight: 1, fillOpacity: 0.04 }).addTo(placeLayer);
+  $("nearby").innerHTML = places.length ? "" : `<span class="hint">No stops within 400 m</span>`;
+  for (const p of places) {
+    const marker = L.marker([p.lat, p.lon], { icon: L.divIcon({ className: "", html: `<div class="place-dot"></div>`, iconSize: [12, 12] }) })
+      .bindTooltip(p.name).addTo(placeLayer);
+    marker.on("click", () => openPlace(p.id, p.name));
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<div class="grow"><div class="name">${esc(p.name)}</div>
+      <div class="sub">${modeBadges(p.modes)} ${p.routes.map(esc).join(", ")}</div></div>
+      <span class="dist">${p.distance_m} m</span>`;
+    row.onclick = () => openPlace(p.id, p.name);
+    $("nearby").appendChild(row);
+  }
+}
+
+// -- place: route choices ----------------------------------------------------
+async function openPlace(placeId, name) {
+  const data = await get(`/api/places/${encodeURIComponent(placeId)}/routes`);
+  $("place-section").hidden = false;
+  $("place-title").textContent = name;
+  const box = $("place-routes");
+  box.innerHTML = "";
+  for (const r of data.routes) {
+    const choice = { stop_id: r.stop_id, route_id: r.route_id, direction_id: r.direction_id,
+                     short_name: r.short_name, headsign: r.headsign, stop_name: r.stop_name,
+                     mode: r.mode, color: r.color };
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `${chip(choice)}<div class="grow"><div class="name">${esc(r.headsign)}</div>
+      <div class="sub">${esc(r.stop_name)}</div></div>
+      <button class="star ${isFav(choice) ? "on" : ""}" title="Favourite">★</button>`;
+    row.querySelector(".star").onclick = (ev) => { ev.stopPropagation(); toggleFav(choice); ev.target.classList.toggle("on"); };
+    row.onclick = () => select(choice);
+    box.appendChild(row);
+  }
+  $("place-section").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// -- favourites --------------------------------------------------------------
+function toggleFav(c) {
+  const favs = loadFavs();
+  const i = favs.findIndex((f) => favKey(f) === favKey(c));
+  if (i >= 0) favs.splice(i, 1); else favs.push(c);
+  saveFavs(favs);
+  renderFavourites();
+}
+async function renderFavourites() {
+  const favs = loadFavs();
+  const box = $("favourites");
+  if (!favs.length) { box.className = "hint"; box.textContent = "Star a route at a stop to keep it here."; return; }
+  box.className = "";
+  const results = await Promise.all(favs.map((f) => fetchArrivals(f).catch(() => null)));
+  box.innerHTML = "";
+  favs.forEach((f, i) => {
+    const row = document.createElement("div");
+    row.className = "row" + (selected && favKey(selected) === favKey(f) ? " selected" : "");
+    row.innerHTML = `${chip(f)}<div class="grow"><div class="name">${esc(f.headsign)}</div>
+      <div class="sub">${esc(f.stop_name)}</div>
+      <div class="times">${results[i] ? arrivalsHtml(results[i]) : `<span class="hint">unavailable</span>`}</div></div>
+      <button class="star on" title="Remove">★</button>`;
+    row.querySelector(".star").onclick = (ev) => { ev.stopPropagation(); toggleFav(f); };
+    row.onclick = () => select(f);
+    box.appendChild(row);
+  });
+}
+
+// -- selected route: arrivals, line, vehicles --------------------------------
+async function select(c) {
+  selected = c;
+  history.replaceState(null, "", `#stop=${encodeURIComponent(c.stop_id)}&route=${encodeURIComponent(c.route_id)}&dir=${c.direction_id}`);
+  $("selected-section").hidden = false;
+  await Promise.all([renderSelected(), drawRoute(), drawVehicles()]);
+  renderFavourites();
+}
+async function renderSelected() {
+  if (!selected) return;
+  const data = await fetchArrivals(selected, 5);
+  const noMap = selected.mode === "subway"
+    ? `<div class="hint" style="margin-top:6px">The TTC does not publish subway train positions, so there is no live map for the subway.</div>` : "";
+  $("selected").innerHTML = `<div class="row" style="cursor:default">${chip(selected)}<div class="grow">
+    <div class="name">${esc(selected.headsign)}</div><div class="sub">${esc(selected.stop_name)}</div>
+    <div class="times">${arrivalsHtml(data)}</div></div>
+    <button class="star ${isFav(selected) ? "on" : ""}" title="Favourite">★</button></div>${noMap}`;
+  $("selected").querySelector(".star").onclick = (ev) => { toggleFav(selected); ev.target.classList.toggle("on"); };
+}
+async function drawRoute() {
+  const key = `${selected.route_id}|${selected.direction_id}`;
+  if (key === selectedRouteKey) return;
+  selectedRouteKey = key;
+  routeLayer.clearLayers();
+  const r = await get(`/api/routes/${encodeURIComponent(selected.route_id)}?direction=${selected.direction_id}`);
+  const lines = r.shapes.map((s) => L.polyline(s.points, { color: routeColor(r), weight: 5, opacity: 0.75 }).addTo(routeLayer));
+  const stop = (await get(`/api/places/${encodeURIComponent(selected.stop_id)}/routes`)).place;
+  L.circleMarker([stop.lat, stop.lon], { radius: 7, color: "#000", weight: 2, fillColor: "#fff", fillOpacity: 1 })
+    .bindTooltip(stop.name).addTo(routeLayer);
+  if (lines.length) map.fitBounds(L.featureGroup(lines).getBounds(), { padding: [30, 30] });
+}
+async function drawVehicles() {
+  vehicleLayer.clearLayers();
+  if (!selected || selected.mode === "subway") return;
+  const { vehicles } = await get(`/api/routes/${encodeURIComponent(selected.route_id)}/vehicles?direction=${selected.direction_id}`);
+  const color = routeColor(selected);
+  for (const v of vehicles) {
+    const icon = L.divIcon({ className: "", iconSize: [22, 22],
+      html: `<div class="veh" style="--c:${color}"><span style="transform:rotate(${v.bearing ?? 0}deg)">▲</span></div>` });
+    const near = v.near_stop ? `near ${esc(v.near_stop.name)}` : "between stops";
+    L.marker([v.lat, v.lon], { icon }).bindPopup(
+      `<b>${esc(selected.short_name)}</b> vehicle ${esc(v.vehicle_id)}<br>${esc(v.headsign)}<br>${near}<br>` +
+      `${v.speed_kmh ?? "?"} km/h · position ${v.age_seconds}s old`).addTo(vehicleLayer);
+  }
+}
+
+// -- wiring ------------------------------------------------------------------
+map.on("click", (e) => loadNearby(e.latlng.lat.toFixed(6), e.latlng.lng.toFixed(6)));
+$("locate").onclick = () => {
+  if (!navigator.geolocation) return alert("Location is not available in this browser");
+  navigator.geolocation.getCurrentPosition(
+    (pos) => { map.setView([pos.coords.latitude, pos.coords.longitude], 16); loadNearby(pos.coords.latitude, pos.coords.longitude); },
+    () => alert("Could not get your location"));
+};
+function refresh() {
+  loadStatus();
+  renderFavourites();
+  if (selected) { renderSelected(); drawVehicles(); }
+}
+// A link like #stop=8126&route=510&dir=0 opens with that route selected
+async function selectFromHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (!h.get("stop") || !h.get("route")) return false;
+  const data = await get(`/api/places/${encodeURIComponent(h.get("stop"))}/routes`).catch(() => null);
+  const r = data && data.routes.find((x) => x.stop_id === h.get("stop") && x.route_id === h.get("route") && String(x.direction_id) === (h.get("dir") ?? "0"));
+  if (!r) return false;
+  await select({ stop_id: r.stop_id, route_id: r.route_id, direction_id: r.direction_id, short_name: r.short_name,
+                 headsign: r.headsign, stop_name: r.stop_name, mode: r.mode, color: r.color });
+  return true;
+}
+
+loadNearby(43.6453, -79.3806);
+selectFromHash();
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>

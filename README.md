@@ -19,7 +19,7 @@ Starting with the subway, then streetcar and bus.
   - [x] Daily schedule update on the server
   - [x] Live arrivals and delays (subway: countdown only)
   - [x] Live vehicle positions and route maps (bus, streetcar)
-  - [ ] API
+  - [x] API and dashboard page
 - [ ] App (React Native with Expo; Swift/Kotlin only where needed, e.g. home screen widgets)
 - [ ] Subway delay model (paused after the baseline)
   - [x] Cell table: station-line x service day x time band
@@ -35,6 +35,7 @@ WaitWise/
 │   └── download-data.yml       # Downloads all data twice a month, publishes a Release
 ├── deploy/                     # Server setup for the realtime collector
 │   ├── setup_server.sh
+│   ├── waitwise-api.service
 │   ├── waitwise-collector.service
 │   ├── waitwise-collector.timer
 │   ├── waitwise-gtfs.service
@@ -61,6 +62,10 @@ WaitWise/
 │   └── data/
 │       ├── subway.py           # Subway pipeline steps
 │       └── stations.py         # Station reference and name matching
+│   ├── api/
+│   │   ├── app.py              # API endpoints and dashboard
+│   │   ├── live.py             # Schedule + latest feeds, refreshed in the background
+│   │   └── static/index.html   # Dashboard page (map, nearby, favourites)
 │   ├── transit/
 │   │   ├── gtfs.py             # Schedule database and queries
 │   │   ├── gtfs_update.py      # Keep every GTFS version, pick the one for a day
@@ -76,6 +81,7 @@ WaitWise/
     ├── test_stations.py
     ├── test_collector.py
     ├── test_model_cells.py
+    ├── test_api.py
     ├── test_baseline.py
     ├── test_gtfs.py
     ├── test_gtfs_update.py
@@ -88,7 +94,7 @@ WaitWise/
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt     # requirements-server.txt is the subset the server needs
 ```
 
 ## Get the data
@@ -187,6 +193,32 @@ every 6 weeks, each for a fixed date range, sometimes before and sometimes
 after that range starts. Every version is kept (`zips/`), each gets its own
 database (`feeds/`), and the server uses the version that covers the day. If
 none does, the newest is used and flagged as stale.
+
+## API and dashboard
+
+```bash
+python scripts/build_gtfs_db.py        # once, and after a new GTFS
+uvicorn src.api.app:app --reload
+```
+
+Open http://localhost:8000 for the dashboard (nearby stops, favourites, live
+arrivals, route map with vehicles) or http://localhost:8000/docs for the API.
+A link like `/#stop=8126&route=510&dir=0` opens with that route selected.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/status` | Schedule version, age and errors of each live feed |
+| `GET /api/places/nearby?lat=&lon=&radius=` | Stations and stops nearby, with modes and routes |
+| `GET /api/places/{id}/routes` | Routes, directions and boarding stops at a place |
+| `GET /api/stops/{id}/arrivals?route=&direction=` | Next arrivals; delay for bus and streetcar |
+| `GET /api/routes/{id}?direction=` | Route colour and lines to draw |
+| `GET /api/routes/{id}/vehicles?direction=` | Buses and streetcars on the route now |
+
+The server fetches the live feeds every 20 seconds and every request reads that
+copy. Arrivals come from the live feeds when there are any, otherwise from the
+timetable (`source: "schedule"`). The subway has countdowns but no delay (its
+live trip ids do not match the timetable) and no map (the TTC does not publish
+train positions).
 
 ## Collect realtime feeds
 

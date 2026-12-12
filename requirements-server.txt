@@ -1,0 +1,4 @@
+# What the server needs to run the API (the collector and GTFS update need only Python)
+gtfs-realtime-bindings>=1.0
+fastapi>=0.110
+uvicorn>=0.29

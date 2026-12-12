@@ -371,6 +371,14 @@ class Gtfs:
             return None
         return dict(row) | {"mode": MODES.get(row["route_type"], "other")}
 
+    def stop(self, stop_id):
+        """One stop: {stop_id, name, lat, lon, parent_station}, or None."""
+        row = self.con.execute(
+            "SELECT stop_id, name, lat, lon, parent_station FROM stops WHERE stop_id = ?",
+            (stop_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
     def trip_stops(self, trip_id):
         """Stops of a trip in order: [{stop_id, name, lat, lon, stop_sequence}]."""
         rows = self.con.execute(

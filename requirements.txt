@@ -1,5 +1,6 @@
+-r requirements-server.txt
 numpy>=2.0
 pandas>=2.2
 openpyxl>=3.1
-gtfs-realtime-bindings>=1.0
+httpx2>=2.0
 pytest>=8.0
