@@ -9,10 +9,13 @@ import { type Favourite, useFavourites } from '@/hooks/use-favourites';
 import { useTheme } from '@/hooks/use-theme';
 import { splitHeadsign } from '@/lib/headsign';
 
-type Props = { route: Favourite; showStop?: boolean };
+type Props = { route: Favourite; showStop?: boolean; off?: boolean };
 
-/** One route at one stop: chip, where it goes, next arrivals and a star. Opens the route map. */
-export function RouteRow({ route, showStop = true }: Props) {
+/**
+ * One route at one stop: chip, where it goes, next arrivals and a star. Opens the route map.
+ * off: greyed out, for a route that is not running now (it can still be opened and starred).
+ */
+export function RouteRow({ route, showStop = true, off = false }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const { isFavourite, toggle } = useFavourites();
@@ -38,8 +41,10 @@ export function RouteRow({ route, showStop = true }: Props) {
           },
         })
       }>
-      <RouteChip name={route.short_name} color={route.color} mode={route.mode} />
-      <View style={styles.body}>
+      <View style={off && styles.off}>
+        <RouteChip name={route.short_name} color={route.color} mode={route.mode} />
+      </View>
+      <View style={[styles.body, off && styles.off]}>
         <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>
           {text}
         </Text>
@@ -62,4 +67,5 @@ const styles = StyleSheet.create({
   title: { fontSize: 16, fontWeight: '600' },
   detail: { fontSize: 13 },
   times: { marginTop: 4 },
+  off: { opacity: 0.45 },
 });

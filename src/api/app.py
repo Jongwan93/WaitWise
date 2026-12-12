@@ -10,7 +10,7 @@ then open http://localhost:8000 (dashboard) or http://localhost:8000/docs (API).
 Endpoints (all JSON, all times epoch seconds):
     GET /api/status                         schedule version, feed ages and errors
     GET /api/places/nearby?lat=&lon=        stations and stops near a point
-    GET /api/places/{place_id}/routes       routes, directions and boarding stops
+    GET /api/places/{place_id}/routes       routes, directions, boarding stops, running now
     GET /api/stops/{stop_id}/arrivals       next arrivals (?route=&direction=)
     GET /api/routes/{route_id}              route details and lines to draw (?direction=)
     GET /api/routes/{route_id}/vehicles     vehicles on the route now (?direction=)
@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.api.live import GtfsSource, LiveData, now_epoch
-from src.transit.realtime import arrivals
+from src.transit.realtime import arrivals, with_service_now
 from src.transit.vehicles import route_map, vehicles_on_route
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -65,11 +65,13 @@ def create_app(live=None, start_refresh=True):
 
     @app.get("/api/places/{place_id}/routes")
     def place_routes(place_id: str):
-        gtfs = data().gtfs
-        place = gtfs.stop(place_id)
+        live = data()
+        place = live.gtfs.stop(place_id)
         if place is None:
             raise HTTPException(404, f"No stop or station {place_id}")
-        return {"place": place, "routes": gtfs.place_routes(place_id)}
+        now = now_epoch()
+        routes = with_service_now(live.gtfs, live.predictions, live.gtfs.place_routes(place_id), now)
+        return {"place": place, "now": now, "routes": routes}
 
     @app.get("/api/stops/{stop_id}/arrivals")
     def stop_arrivals(stop_id: str, route: str | None = None, direction: int | None = None,

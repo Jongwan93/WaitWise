@@ -101,6 +101,15 @@ def test_place_routes(client):
     assert client.get("/api/places/nope/routes").status_code == 404
 
 
+def test_place_routes_say_what_runs_now(client):
+    routes = {r["headsign"]: r for r in client.get("/api/places/100/routes").json()["routes"]}
+    # Towards Finch: a train in 3 minutes. Towards Vaughan: the only trip is at 01:10.
+    assert routes["towards Finch"]["running"] is True
+    assert routes["towards Finch"]["next_arrival"] == NOW + 3 * 60
+    assert routes["towards Vaughan"]["running"] is False
+    assert routes["towards Vaughan"]["next_arrival"] is None
+
+
 def test_bus_arrivals_with_delay(client):
     body = client.get("/api/stops/200/arrivals?route=97&direction=0").json()
     assert body["now"] == NOW

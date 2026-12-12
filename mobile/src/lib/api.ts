@@ -28,6 +28,10 @@ export type PlaceRoute = {
   direction_id: number;
   headsign: string;
   mode: Mode;
+  /** Next vehicle due within the hour. Missing from older servers: treat as running. */
+  running?: boolean;
+  /** Next arrival (epoch) in the next 2 hours, or null. */
+  next_arrival?: number | null;
 };
 
 export type Stop = {

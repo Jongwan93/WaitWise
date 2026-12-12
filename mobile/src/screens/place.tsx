@@ -1,18 +1,25 @@
 import { useQuery } from '@tanstack/react-query';
-import { FlatList, StyleSheet } from 'react-native';
+import { SectionList, StyleSheet, Text } from 'react-native';
 
 import { RouteRow } from '@/components/route-row';
 import { StateMessage } from '@/components/state-message';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { favouriteKey, type Favourite } from '@/hooks/use-favourites';
+import { useTheme } from '@/hooks/use-theme';
 import { getPlaceRoutes } from '@/lib/api';
 
-/** Every route and direction at a station or stop, with live arrivals and stars. */
+/**
+ * Every route and direction at a station or stop, with live arrivals and stars.
+ * Routes running now come first; the rest (night routes, rush-hour expresses, ...)
+ * are greyed out below.
+ */
 export function PlaceRoutes({ placeId }: { placeId: string }) {
+  const theme = useTheme();
   const { data, error, refetch } = useQuery({
     queryKey: ['place', placeId],
     queryFn: () => getPlaceRoutes(placeId),
-    staleTime: 60 * 60 * 1000, // routes only change with a new timetable
+    staleTime: 60 * 1000, // which routes run now changes through the day
+    refetchInterval: 60 * 1000,
   });
 
   if (data === undefined) {
@@ -28,7 +35,7 @@ export function PlaceRoutes({ placeId }: { placeId: string }) {
     return <StateMessage loading />;
   }
 
-  const routes: Favourite[] = data.routes.map((r) => ({
+  const toFavourite = (r: (typeof data.routes)[number]): Favourite => ({
     stop_id: r.stop_id,
     stop_name: r.stop_name,
     route_id: r.route_id,
@@ -37,15 +44,32 @@ export function PlaceRoutes({ placeId }: { placeId: string }) {
     headsign: r.headsign,
     mode: r.mode,
     color: r.color,
-  }));
+  });
+  const running = data.routes.filter((r) => r.running !== false).map(toFavourite);
+  const off = data.routes.filter((r) => r.running === false).map(toFavourite);
+  const sections = [
+    { key: 'running', title: '', off: false, data: running },
+    {
+      key: 'off',
+      title: running.length ? 'Not running now' : 'Nothing running here now',
+      off: true,
+      data: off,
+    },
+  ].filter((s) => s.data.length);
   // A station has several platforms; name them. A single stop does not need it.
-  const showStop = new Set(routes.map((r) => r.stop_id)).size > 1;
+  const showStop = new Set(data.routes.map((r) => r.stop_id)).size > 1;
 
   return (
-    <FlatList
-      data={routes}
+    <SectionList
+      sections={sections}
       keyExtractor={favouriteKey}
-      renderItem={({ item }) => <RouteRow route={item} showStop={showStop} />}
+      renderItem={({ item, section }) => <RouteRow route={item} showStop={showStop} off={section.off} />}
+      renderSectionHeader={({ section }) =>
+        section.title ? (
+          <Text style={[styles.heading, { color: theme.textSecondary }]}>{section.title}</Text>
+        ) : null
+      }
+      stickySectionHeadersEnabled={false}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={styles.list}
       ListEmptyComponent={<StateMessage title="No routes stop here" />}
@@ -61,4 +85,5 @@ const styles = StyleSheet.create({
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
   },
+  heading: { fontSize: 13, fontWeight: '600', marginTop: Spacing.three },
 });

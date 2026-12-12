@@ -53,6 +53,10 @@ NO_DELAY_MODES = {"subway"}
 # How far ahead to look
 WINDOW_SECONDS = 2 * 3600
 
+# A route counts as running now when its next vehicle is due within this time.
+# Night routes, rush-hour expresses and the like are not, outside their hours.
+RUNNING_SECONDS = 3600
+
 
 @dataclass(frozen=True)
 class Prediction:
@@ -190,6 +194,20 @@ def arrivals(gtfs, index, stop_id, route_id=None, direction_id=None, now=None, l
         found = scheduled_arrivals(gtfs, stop_id, route_id, direction_id, now)
     found.sort(key=lambda a: a["arrival"])
     return found[:limit]
+
+
+def with_service_now(gtfs, index, routes, now=None):
+    """
+    Add next_arrival (epoch, or None if nothing comes in WINDOW_SECONDS) and
+    running (due within RUNNING_SECONDS) to each place route (gtfs.place_routes).
+    """
+    now = now or int(datetime.now(TORONTO).timestamp())
+    for route in routes:
+        found = arrivals(gtfs, index, route["stop_id"], route["route_id"],
+                         route["direction_id"], now, limit=1)
+        route["next_arrival"] = found[0]["arrival"] if found else None
+        route["running"] = bool(found) and found[0]["arrival"] - now <= RUNNING_SECONDS
+    return routes
 
 
 def service_date_of(epoch):
