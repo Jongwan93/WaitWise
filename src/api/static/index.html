@@ -6,6 +6,9 @@
 <title>WaitWise dashboard</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css" crossorigin="">
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js" crossorigin=""></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js" crossorigin=""></script>
 <style>
   :root {
     --bg: #f6f7f9; --panel: #ffffff; --text: #1d2228; --muted: #6b7480; --line: #e3e6ea;
@@ -34,6 +37,8 @@
   .grow { flex: 1; min-width: 0; }
   .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name .to { font-weight: 400; color: var(--muted); }
+  .row .hint { font-size: 12px; margin-top: 4px; }
   .chip { display: inline-block; min-width: 30px; padding: 1px 6px; border-radius: 4px; text-align: center;
           font-weight: 700; font-size: 12px; color: #fff; background: var(--bus); }
   .mode { display: inline-block; padding: 0 5px; border-radius: 3px; font-size: 11px; font-weight: 600; margin-right: 3px; }
@@ -52,10 +57,21 @@
          box-shadow: 0 1px 3px rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
   .veh span { color: #fff; font-size: 10px; line-height: 1; display: block; }
   .place-dot { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 3px solid var(--accent); }
+  .layers { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 8px;
+            background: rgba(255,255,255,.92); box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .layer-btn { display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px 6px; border-radius: 6px;
+               border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 12px; }
+  .layer-btn svg { width: 18px; height: 18px; filter: grayscale(1); opacity: .45; }
+  .layer-btn:hover { border-color: var(--accent); }
+  .layer-btn[aria-pressed="true"] { background: #e8f0fb; border-color: var(--accent); color: var(--text); font-weight: 600; }
+  .layer-btn[aria-pressed="true"] svg { filter: none; opacity: 1; }
   @media (max-width: 800px) {
     #app { grid-template-columns: 1fr; grid-template-rows: 55% 45%; }
     #side { border-right: none; border-bottom: 1px solid var(--line); }
   }
+  /* Map only, for embedding in the app (#...&embed=1) */
+  body.embed #app { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  body.embed #side { display: none; }
 </style>
 </head>
 <body>
@@ -92,12 +108,17 @@
 <script>
 const REFRESH_MS = 20000;
 const FAV_KEY = "waitwise.favourites";
+const LAYERS_KEY = "waitwise.mapLayers";
+const PATH_COLOR = "#e07b53";
 const MODE_COLOR = { subway: "#f2c200", streetcar: "#da291c", bus: "#2b6cb0" };
+const EMBED = new URLSearchParams(location.hash.slice(1)).get("embed") === "1";
+document.body.classList.toggle("embed", EMBED);
 
-const map = L.map("map").setView([43.6453, -79.3806], 15);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors",
-}).addTo(map);
+const map = L.map("map", { maxZoom: 19 }).setView([43.6453, -79.3806], 15);
+// The base map is drawn from vector tiles, so one kind of feature can be hidden at a time
+const gl = L.maplibreGL({ style: "https://tiles.openfreemap.org/styles/liberty" }).addTo(map).getMaplibreMap();
+map.attributionControl.addAttribution('Contains information licensed under the ' +
+  '<a href="https://open.toronto.ca/open-data-licence/" target="_blank">Open Government Licence &ndash; Toronto</a>');
 const placeLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 const vehicleLayer = L.layerGroup().addTo(map);
@@ -120,6 +141,115 @@ function favKey(f) { return `${f.stop_id}|${f.route_id}|${f.direction_id}`; }
 function loadFavs() { try { return JSON.parse(localStorage.getItem(FAV_KEY)) || []; } catch { return []; } }
 function saveFavs(favs) { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); }
 function isFav(c) { return loadFavs().some((f) => favKey(f) === favKey(c)); }
+
+// -- base map layers ---------------------------------------------------------
+// Each of these is hidden until its button is pressed. Zoom levels here are
+// MapLibre's, which are one less than Leaflet's.
+const svg = (w, h, body) => `<svg xmlns="http://www.w3.org/2000/svg" width="${2 * w}" height="${2 * h}" viewBox="0 0 ${w} ${h}">${body}</svg>`;
+const MAP_LAYERS = [
+  { id: "paths", label: "Footpaths", title: "Footpaths, steps and cycle tracks", icon: svg(20, 20,
+      `<path d="M2 16 18 4" fill="none" stroke="${PATH_COLOR}" stroke-width="2.5" stroke-dasharray="4 2.5"/>`) },
+  { id: "shops", label: "Shops", title: "Shops (zoom in to see them)", icon: svg(20, 20,
+      `<circle cx="10" cy="10" r="9.5" fill="#ac39ac"/><rect x="5.5" y="8" width="9" height="7" rx="1" fill="#fff"/>
+       <path d="M7.7 8.5V7a2.3 2.3 0 0 1 4.6 0v1.5" fill="none" stroke="#fff" stroke-width="1.2"/>`) },
+  { id: "bikes", label: "Bikes", title: "Bike Share stations, and bike racks when zoomed in", icon: svg(20, 20,
+      `<circle cx="10" cy="10" r="9.25" fill="#1976d2" stroke="#fff" stroke-width="1.5"/>
+       <g fill="none" stroke="#fff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">
+       <circle cx="6" cy="12.2" r="2.7"/><circle cx="14" cy="12.2" r="2.7"/>
+       <path d="M6 12.2 8.4 7.4h4L14 12.2M8.4 7.4l1.8 4.8 2.2-4.8M6 12.2h4.2M7.4 6.6h2M12.4 7.4 12 5.8h1.5"/></g>`) },
+  { id: "signals", label: "Traffic signals", title: "Traffic signals (from zoom 14)", icon: svg(10, 22,
+      `<rect x=".75" y=".75" width="8.5" height="20.5" rx="3" fill="#263238" stroke="#fff" stroke-width="1.5"/>
+       <circle cx="5" cy="5.2" r="2.3" fill="#e53935"/><circle cx="5" cy="11" r="2.3" fill="#fdd835"/>
+       <circle cx="5" cy="16.8" r="2.3" fill="#43a047"/>`) },
+];
+const PATH_LAYERS = ["tunnel_path_pedestrian", "road_path_pedestrian", "bridge_path_pedestrian_casing",
+                     "bridge_path_pedestrian", "highway-name-path"];
+const POI_LAYERS = ["poi_r20", "poi_r7", "poi_r1"];
+const isClass = (...names) => ["match", ["get", "class"], names, true, false];
+// Footways, steps, cycle tracks and indoor corridors are "paths"; pedestrian streets and platforms always stay
+const NOT_A_PATH = ["any", ["!=", ["get", "class"], "path"], ["match", ["get", "subclass"], ["pedestrian", "platform"], true, false]];
+const SHOP = ["any", ["match", ["get", "subclass"], ["books", "art"], true, false],
+              isClass("shop", "clothing_store", "grocery", "alcohol_shop", "laundry", "hairdresser", "bakery", "butcher", "bicycle", "music", "car")];
+const BIKE = isClass("bicycle_parking", "bicycle_rental");
+
+function loadShown() { try { return JSON.parse(localStorage.getItem(LAYERS_KEY)) || {}; } catch { return {}; } }
+const shown = { paths: false, shops: false, bikes: false, signals: false, ...loadShown() };
+let styleFilters = null;  // the style's own filter for each layer we change; null until the style has loaded
+
+function loadIcon(layer) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve([layer.id, img]);
+    img.onerror = reject;
+    img.src = "data:image/svg+xml," + encodeURIComponent(layer.icon);
+  });
+}
+const mapIcons = Promise.all(MAP_LAYERS.filter((l) => l.id === "bikes" || l.id === "signals").map(loadIcon));
+
+function applyMapLayers() {
+  if (!styleFilters) return;
+  const visibility = (on) => (on ? "visible" : "none");
+  for (const id of PATH_LAYERS) {
+    if (styleFilters[id]) gl.setFilter(id, shown.paths ? styleFilters[id] : ["all", styleFilters[id], NOT_A_PATH]);
+  }
+  for (const id of POI_LAYERS) {
+    if (styleFilters[id]) gl.setFilter(id, ["all", styleFilters[id], ["!", BIKE], ...(shown.shops ? [] : [["!", SHOP]])]);
+  }
+  if (!gl.getLayer("bikes")) return;  // our own layers are added once their icons have loaded
+  gl.setLayoutProperty("bikes", "visibility", visibility(shown.bikes));
+  if (shown.signals && !gl.getSource("signals")) {
+    // Fetched the first time it is shown. Drawn under the labels, without pushing any of them out.
+    gl.addSource("signals", { type: "geojson", data: new URL("/static/traffic_signals.geojson", location.href).href });
+    gl.addLayer({ id: "signals", type: "symbol", source: "signals", minzoom: 13,
+      layout: { "icon-image": "signals", "icon-allow-overlap": true, "icon-ignore-placement": true,
+                "icon-size": ["interpolate", ["linear"], ["zoom"], 13, 0.5, 15, 0.9] } }, "bikes");
+  }
+  if (gl.getLayer("signals")) gl.setLayoutProperty("signals", "visibility", visibility(shown.signals));
+}
+
+gl.on("style.load", async () => {
+  styleFilters = {};
+  for (const id of [...PATH_LAYERS, ...POI_LAYERS]) if (gl.getLayer(id)) styleFilters[id] = gl.getFilter(id);
+  // Footpaths in a colour that stands out; pedestrian streets and platforms keep the style's own
+  for (const id of PATH_LAYERS) {
+    if (gl.getLayer(id)?.type !== "line" || id.endsWith("_casing")) continue;
+    gl.setPaintProperty(id, "line-color", ["case", NOT_A_PATH, gl.getPaintProperty(id, "line-color"), PATH_COLOR]);
+  }
+  // The style's 3D buildings are only dark smears when seen from straight above: draw them flat
+  if (gl.getLayer("building") && gl.getLayer("building-3d")) {
+    gl.setLayoutProperty("building-3d", "visibility", "none");
+    gl.setLayerZoomRange("building", 13, 24);
+  }
+  applyMapLayers();  // before the first tiles are drawn, so nothing flashes up
+  for (const [id, img] of await mapIcons) gl.addImage(id, img, { pixelRatio: 2 });
+  // Bike Share stations from Leaflet zoom 15, bike racks (there are thousands) from 17
+  gl.addLayer({ id: "bikes", type: "symbol", source: "openmaptiles", "source-layer": "poi", minzoom: 14,
+    filter: ["all", BIKE, ["any", ["==", ["get", "class"], "bicycle_rental"], [">=", ["zoom"], 16]]],
+    layout: { "icon-image": "bikes", "icon-padding": 1, "icon-size": ["match", ["get", "class"], "bicycle_rental", 1, 0.7] } },
+    gl.getLayer(POI_LAYERS[0]) ? POI_LAYERS[0] : undefined);
+  applyMapLayers();
+});
+
+const layerControl = L.control({ position: "topright" });
+layerControl.onAdd = () => {
+  const box = L.DomUtil.create("div", "layers");
+  for (const layer of MAP_LAYERS) {
+    const button = L.DomUtil.create("button", "layer-btn", box);
+    button.type = "button";
+    button.title = layer.title;
+    button.innerHTML = `${layer.icon}<span>${layer.label}</span>`;
+    button.setAttribute("aria-pressed", shown[layer.id]);
+    button.onclick = () => {
+      shown[layer.id] = !shown[layer.id];
+      button.setAttribute("aria-pressed", shown[layer.id]);
+      localStorage.setItem(LAYERS_KEY, JSON.stringify(shown));
+      applyMapLayers();
+    };
+  }
+  L.DomEvent.disableClickPropagation(box);  // a click here must not count as a click on the map
+  return box;
+};
+layerControl.addTo(map);
 
 function arrivalHtml(a, now) {
   const mins = Math.round((a.arrival - now) / 60);
@@ -179,26 +309,54 @@ async function loadNearby(lat, lon) {
   }
 }
 
+// -- route rows --------------------------------------------------------------
+// "North - 929 Dufferin Express towards Wilson Station via ..." is shown as
+// "to Wilson Station" over "Northbound". The route number is on the chip, and
+// one headsign stands for every branch of the route, so branch and "via" are
+// left out; the whole headsign is still there as the row's tooltip.
+function describe(headsign) {
+  let text = headsign ?? "";
+  const direction = /^(North|South|East|West)\s+-\s+/.exec(text);
+  if (direction) text = text.slice(direction[0].length);
+  const to = /\stowards\s+(.+?)(\s+via\s.*)?$/i.exec(text);
+  return { bound: direction ? `${direction[1]}bound` : "",
+           title: to ? `<span class="to">to</span> ${esc(to[1])}` : esc(text) };
+}
+// "Union Station - Northbound Platform Towards Finch" -> "Union Station - Northbound Platform",
+// or just "Northbound Platform" under the heading "Union"
+function stopLabel(stopName, place) {
+  const name = (stopName ?? "").replace(/\s+towards\s.*$/i, "");
+  return place && name.startsWith(place) ? name.slice(place.length).replace(/^(\s+Station\b)?[\s-]*/, "") : name;
+}
+// One route at one stop. With times it is a live row: highlighted when it is the selected route.
+// place: the heading the row is listed under, which the row then does not repeat.
+function routeRow(c, { place, times } = {}) {
+  const { bound, title } = describe(c.headsign);
+  const sub = [bound, stopLabel(c.stop_name, place)].filter(Boolean).map(esc).join(" · ");
+  const current = times != null && selected && favKey(selected) === favKey(c);
+  const row = document.createElement("div");
+  row.className = "row" + (current ? " selected" : "");
+  row.title = c.headsign;
+  row.innerHTML = `${chip(c)}<div class="grow"><div class="name">${title}</div>
+    ${sub ? `<div class="sub">${sub}</div>` : ""}
+    ${times != null ? `<div class="times">${times}</div>` : ""}
+    ${current && c.mode === "subway" ? `<div class="hint">No live map: the TTC does not publish train positions.</div>` : ""}</div>
+    <button class="star ${isFav(c) ? "on" : ""}" data-fav="${esc(favKey(c))}" title="Favourite">★</button>`;
+  row.querySelector(".star").onclick = (ev) => { ev.stopPropagation(); toggleFav(c); };
+  row.onclick = () => select(c);
+  return row;
+}
+
 // -- place: route choices ----------------------------------------------------
 async function openPlace(placeId, name) {
   const data = await get(`/api/places/${encodeURIComponent(placeId)}/routes`);
   $("place-section").hidden = false;
   $("place-title").textContent = name;
-  const box = $("place-routes");
-  box.innerHTML = "";
-  for (const r of data.routes) {
-    const choice = { stop_id: r.stop_id, route_id: r.route_id, direction_id: r.direction_id,
-                     short_name: r.short_name, headsign: r.headsign, stop_name: r.stop_name,
-                     mode: r.mode, color: r.color };
-    const row = document.createElement("div");
-    row.className = "row";
-    row.innerHTML = `${chip(choice)}<div class="grow"><div class="name">${esc(r.headsign)}</div>
-      <div class="sub">${esc(r.stop_name)}</div></div>
-      <button class="star ${isFav(choice) ? "on" : ""}" title="Favourite">★</button>`;
-    row.querySelector(".star").onclick = (ev) => { ev.stopPropagation(); toggleFav(choice); ev.target.classList.toggle("on"); };
-    row.onclick = () => select(choice);
-    box.appendChild(row);
-  }
+  // The place is the heading, so a row names its stop only where that says more (a station's platforms)
+  $("place-routes").replaceChildren(...data.routes.map((r) => routeRow(
+    { stop_id: r.stop_id, route_id: r.route_id, direction_id: r.direction_id, short_name: r.short_name,
+      headsign: r.headsign, stop_name: r.stop_name, mode: r.mode, color: r.color },
+    { place: name })));
   $("place-section").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
@@ -208,7 +366,11 @@ function toggleFav(c) {
   const i = favs.findIndex((f) => favKey(f) === favKey(c));
   if (i >= 0) favs.splice(i, 1); else favs.push(c);
   saveFavs(favs);
+  for (const star of document.querySelectorAll(".star")) {
+    if (star.dataset.fav === favKey(c)) star.classList.toggle("on", i < 0);
+  }
   renderFavourites();
+  renderSelected();
 }
 async function renderFavourites() {
   const favs = loadFavs();
@@ -216,38 +378,24 @@ async function renderFavourites() {
   if (!favs.length) { box.className = "hint"; box.textContent = "Star a route at a stop to keep it here."; return; }
   box.className = "";
   const results = await Promise.all(favs.map((f) => fetchArrivals(f).catch(() => null)));
-  box.innerHTML = "";
-  favs.forEach((f, i) => {
-    const row = document.createElement("div");
-    row.className = "row" + (selected && favKey(selected) === favKey(f) ? " selected" : "");
-    row.innerHTML = `${chip(f)}<div class="grow"><div class="name">${esc(f.headsign)}</div>
-      <div class="sub">${esc(f.stop_name)}</div>
-      <div class="times">${results[i] ? arrivalsHtml(results[i]) : `<span class="hint">unavailable</span>`}</div></div>
-      <button class="star on" title="Remove">★</button>`;
-    row.querySelector(".star").onclick = (ev) => { ev.stopPropagation(); toggleFav(f); };
-    row.onclick = () => select(f);
-    box.appendChild(row);
-  });
+  box.replaceChildren(...favs.map((f, i) => routeRow(f,
+    { times: results[i] ? arrivalsHtml(results[i]) : `<span class="hint">unavailable</span>` })));
 }
 
 // -- selected route: arrivals, line, vehicles --------------------------------
 async function select(c) {
   selected = c;
   history.replaceState(null, "", `#stop=${encodeURIComponent(c.stop_id)}&route=${encodeURIComponent(c.route_id)}&dir=${c.direction_id}`);
-  $("selected-section").hidden = false;
   await Promise.all([renderSelected(), drawRoute(), drawVehicles()]);
   renderFavourites();
 }
 async function renderSelected() {
   if (!selected) return;
+  // A favourite is highlighted in its own list, so it is not shown a second time here
+  $("selected-section").hidden = isFav(selected);
+  if (isFav(selected)) return;
   const data = await fetchArrivals(selected, 5);
-  const noMap = selected.mode === "subway"
-    ? `<div class="hint" style="margin-top:6px">The TTC does not publish subway train positions, so there is no live map for the subway.</div>` : "";
-  $("selected").innerHTML = `<div class="row" style="cursor:default">${chip(selected)}<div class="grow">
-    <div class="name">${esc(selected.headsign)}</div><div class="sub">${esc(selected.stop_name)}</div>
-    <div class="times">${arrivalsHtml(data)}</div></div>
-    <button class="star ${isFav(selected) ? "on" : ""}" title="Favourite">★</button></div>${noMap}`;
-  $("selected").querySelector(".star").onclick = (ev) => { toggleFav(selected); ev.target.classList.toggle("on"); };
+  $("selected").replaceChildren(routeRow(selected, { times: arrivalsHtml(data) }));
 }
 async function drawRoute() {
   const key = `${selected.route_id}|${selected.direction_id}`;
@@ -277,7 +425,7 @@ async function drawVehicles() {
 }
 
 // -- wiring ------------------------------------------------------------------
-map.on("click", (e) => loadNearby(e.latlng.lat.toFixed(6), e.latlng.lng.toFixed(6)));
+if (!EMBED) map.on("click", (e) => loadNearby(e.latlng.lat.toFixed(6), e.latlng.lng.toFixed(6)));
 $("locate").onclick = () => {
   if (!navigator.geolocation) return alert("Location is not available in this browser");
   navigator.geolocation.getCurrentPosition(
@@ -301,7 +449,7 @@ async function selectFromHash() {
   return true;
 }
 
-loadNearby(43.6453, -79.3806);
+if (!EMBED) loadNearby(43.6453, -79.3806);
 selectFromHash();
 refresh();
 setInterval(refresh, REFRESH_MS);

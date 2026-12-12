@@ -139,3 +139,11 @@ def test_dashboard_is_served(client):
     page = client.get("/")
     assert page.status_code == 200
     assert "WaitWise" in page.text
+
+
+def test_traffic_signals_are_served(client):
+    """The dashboard map loads this file when "Traffic signals" is switched on."""
+    signals = client.get("/static/traffic_signals.geojson").json()
+    assert signals["type"] == "MultiPoint"
+    assert len(signals["coordinates"]) > 2000
+    assert all(-79.65 < lon < -79.10 and 43.57 < lat < 43.86 for lon, lat in signals["coordinates"])

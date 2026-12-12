@@ -22,7 +22,7 @@ Starting with the subway, then streetcar and bus.
   - [x] API and dashboard page
 - [ ] App (React Native with Expo; Swift/Kotlin only where needed, e.g. home screen widgets)
   - [x] Favourites, nearby stops, routes at a stop with live arrivals
-  - [ ] Route map with live vehicles
+  - [x] Route map with live vehicles
 - [ ] Subway delay model (paused after the baseline)
   - [x] Cell table: station-line x service day x time band
   - [x] Baseline: past delay rates, scored on later dates
@@ -60,6 +60,7 @@ WaitWise/
 │   ├── build_gtfs_db.py        # Load a GTFS zip into SQLite
 │   ├── update_gtfs.py          # Download a new GTFS and build it (server, daily)
 │   ├── build_station_reference.py  # Rebuild subway_stations.csv from GTFS
+│   ├── build_traffic_signals.py    # Rebuild the traffic signals shown on the dashboard map
 │   └── build_subway_dataset.py # Run the subway data pipeline
 ├── src/
 │   └── data/
@@ -68,7 +69,9 @@ WaitWise/
 │   ├── api/
 │   │   ├── app.py              # API endpoints and dashboard
 │   │   ├── live.py             # Schedule + latest feeds, refreshed in the background
-│   │   └── static/index.html   # Dashboard page (map, nearby, favourites)
+│   │   └── static/
+│   │       ├── index.html      # Dashboard page (map, nearby, favourites)
+│   │       └── traffic_signals.geojson  # Traffic signal locations (City of Toronto)
 │   ├── transit/
 │   │   ├── gtfs.py             # Schedule database and queries
 │   │   ├── gtfs_update.py      # Keep every GTFS version, pick the one for a day
@@ -207,6 +210,12 @@ uvicorn src.api.app:app --reload
 Open http://localhost:8000 for the dashboard (nearby stops, favourites, live
 arrivals, route map with vehicles) or http://localhost:8000/docs for the API.
 A link like `/#stop=8126&route=510&dir=0` opens with that route selected.
+
+The map is drawn from vector tiles ([OpenFreeMap](https://openfreemap.org)), so
+that footpaths, shops, bikes and traffic signals can each be switched on with the
+buttons in its corner; all four start hidden. Traffic signal locations come from
+City of Toronto Open Data (`python scripts/build_traffic_signals.py` refreshes
+them) and contain information licensed under the Open Government Licence – Toronto.
 
 | Endpoint | Returns |
 |---|---|
