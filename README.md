@@ -14,7 +14,14 @@ Starting with the subway, then streetcar and bus.
   - [x] Step 3: clean duplicates and invalid values
   - [x] Step 4: validation report
 - [x] Realtime feed collector (GTFS-Realtime snapshots on a small server)
-- [ ] Subway delay model
+- [ ] App server
+  - [x] Schedule (GTFS) database: nearby stops, routes per stop
+  - [x] Daily schedule update on the server
+  - [ ] Live arrivals and delays
+  - [ ] Live vehicle positions
+  - [ ] API
+- [ ] App (React Native with Expo; Swift/Kotlin only where needed, e.g. home screen widgets)
+- [ ] Subway delay model (paused after the baseline)
   - [x] Cell table: station-line x service day x time band
   - [x] Baseline: past delay rates, scored on later dates
   - [ ] First model
@@ -29,7 +36,9 @@ WaitWise/
 ├── deploy/                     # Server setup for the realtime collector
 │   ├── setup_server.sh
 │   ├── waitwise-collector.service
-│   └── waitwise-collector.timer
+│   ├── waitwise-collector.timer
+│   ├── waitwise-gtfs.service
+│   └── waitwise-gtfs.timer
 ├── data/
 │   ├── raw/                    # Raw downloads (not in git)
 │   ├── reference/              # Hand-checked lookup tables (in git)
@@ -44,12 +53,17 @@ WaitWise/
 │   ├── collect_realtime.py     # Save one snapshot of every realtime feed
 │   ├── build_model_cells.py    # Build the Model 1 cell table
 │   ├── evaluate_baseline.py    # Score the Model 1 baselines
+│   ├── build_gtfs_db.py        # Load a GTFS zip into SQLite
+│   ├── update_gtfs.py          # Download a new GTFS and build it (server, daily)
 │   ├── build_station_reference.py  # Rebuild subway_stations.csv from GTFS
 │   └── build_subway_dataset.py # Run the subway data pipeline
 ├── src/
 │   └── data/
 │       ├── subway.py           # Subway pipeline steps
 │       └── stations.py         # Station reference and name matching
+│   ├── transit/
+│   │   ├── gtfs.py             # Schedule database and queries
+│   │   └── gtfs_update.py      # Keep every GTFS version, pick the one for a day
 │   └── realtime/
 │       └── collector.py        # Realtime feed snapshots
 │   └── model/
@@ -60,7 +74,9 @@ WaitWise/
     ├── test_stations.py
     ├── test_collector.py
     ├── test_model_cells.py
-    └── test_baseline.py
+    ├── test_baseline.py
+    ├── test_gtfs.py
+    └── test_gtfs_update.py
 ```
 
 ## Setup
@@ -152,6 +168,21 @@ up to 2024 and scored on 2025 (validation, used to pick one), then trained up
 to 2025 and scored on 2026 (test). The picked baseline's test score is what a
 model has to beat. Results go to `baseline_scores.csv` and
 `baseline_calibration.csv` in `data/processed/model/`.
+
+## Schedule database (GTFS)
+
+The app server reads the TTC schedule from SQLite instead of the 340 MB GTFS
+text files, so it only loads what a request needs.
+
+```bash
+python scripts/build_gtfs_db.py      # data/raw/gtfs/merged/completegtfs.zip -> data/processed/gtfs/ttc.sqlite
+```
+
+On the server, `update_gtfs.py` runs daily. The TTC publishes a new GTFS about
+every 6 weeks, each for a fixed date range, sometimes before and sometimes
+after that range starts. Every version is kept (`zips/`), each gets its own
+database (`feeds/`), and the server uses the version that covers the day. If
+none does, the newest is used and flagged as stale.
 
 ## Collect realtime feeds
 

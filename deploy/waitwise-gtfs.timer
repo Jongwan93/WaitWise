@@ -1,0 +1,15 @@
+# deploy/waitwise-gtfs.timer
+#
+# Checks for a new TTC schedule every day at 09:00 UTC (04:00 or 05:00 in Toronto).
+# Persistent: if the server was off at that time, it runs at the next boot.
+
+[Unit]
+Description=Check for a new TTC GTFS schedule every day
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+Persistent=true
+Unit=waitwise-gtfs.service
+
+[Install]
+WantedBy=timers.target

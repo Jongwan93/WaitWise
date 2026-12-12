@@ -1,0 +1,20 @@
+# deploy/waitwise-gtfs.service
+#
+# Download a new TTC schedule (GTFS) if one is published, and build its database.
+# Started daily by waitwise-gtfs.timer.
+
+[Unit]
+Description=Update the TTC GTFS schedule
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=waitwise
+WorkingDirectory=/opt/waitwise
+ExecStart=/usr/bin/python3 scripts/update_gtfs.py --dir /srv/waitwise/gtfs
+# Exit code 2 means no schedule covers today (the next one is late): logged, not a failure
+SuccessExitStatus=2
+TimeoutStartSec=30min
+# Keep the collector responsive while the database is built
+Nice=10
