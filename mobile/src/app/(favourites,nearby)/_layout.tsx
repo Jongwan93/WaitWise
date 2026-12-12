@@ -2,7 +2,7 @@ import { Stack } from 'expo-router';
 
 import { useTheme } from '@/hooks/use-theme';
 
-// One stack per tab; both tabs can open the same place screen.
+// One stack per tab; both tabs can open the same place and route screens.
 // Each screen sets its own title.
 export default function TabStackLayout() {
   const theme = useTheme();
@@ -20,6 +20,7 @@ export default function TabStackLayout() {
         contentStyle: { backgroundColor: theme.background },
       }}>
       <Stack.Screen name="place/[id]" options={{ headerLargeTitleEnabled: false }} />
+      <Stack.Screen name="route/[id]" options={{ headerLargeTitleEnabled: false }} />
     </Stack>
   );
 }
