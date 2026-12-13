@@ -23,6 +23,18 @@ export function distanceLabel(metres: number) {
   return metres < 1000 ? `${metres} m` : `${(metres / 1000).toFixed(1)} km`;
 }
 
+/** Toronto day and time of an epoch, e.g. "Mon, Dec 14, 5:00 AM". */
+export function dayClockLabel(epoch: number) {
+  return new Date(epoch * 1000).toLocaleString('en-US', {
+    timeZone: 'America/Toronto',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
 /** Toronto wall-clock time of an epoch, e.g. "14:05:32". */
 export function clockLabel(epoch: number) {
   return new Date(epoch * 1000).toLocaleTimeString('en-CA', {

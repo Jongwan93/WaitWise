@@ -32,6 +32,25 @@ export type PlaceRoute = {
   running?: boolean;
   /** Next arrival (epoch) in the next 2 hours, or null. */
   next_arrival?: number | null;
+  /** Service alerts about this route, anywhere along it. */
+  alerts?: ServiceAlert[];
+};
+
+/** How an alert is shown, most serious first: no service, changed service, other, accessibility. */
+export type AlertLevel = 'severe' | 'warning' | 'info' | 'access';
+
+/** A TTC service alert active now. */
+export type ServiceAlert = {
+  id: string;
+  effect: string; // e.g. "no_service", "detour", "accessibility_issue"
+  cause: string;
+  level: AlertLevel;
+  title: string;
+  description: string | null;
+  url: string | null;
+  routes: string[];
+  start: number | null;
+  end: number | null;
 };
 
 export type Stop = {
@@ -55,7 +74,8 @@ export type Arrival = {
   source: 'live' | 'schedule';
 };
 
-export type Arrivals = { stop: Stop; now: number; arrivals: Arrival[] };
+/** alerts: for the route and the station; missing from older servers. */
+export type Arrivals = { stop: Stop; now: number; arrivals: Arrival[]; alerts?: ServiceAlert[] };
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -84,7 +104,8 @@ export function getNearby(lat: number, lon: number, radius = 500) {
 }
 
 export function getPlaceRoutes(placeId: string) {
-  return get<{ place: Stop; routes: PlaceRoute[] }>(
+  // place_alerts: about the station or stop itself (an elevator out of service, ...)
+  return get<{ place: Stop; routes: PlaceRoute[]; place_alerts?: ServiceAlert[] }>(
     `/api/places/${encodeURIComponent(placeId)}/routes`
   );
 }

@@ -1,10 +1,13 @@
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { AlertNotice } from '@/components/alert-notice';
 import { ArrivalTimes } from '@/components/arrival-times';
 import { RouteChip } from '@/components/route-chip';
 import { RouteMapView } from '@/components/route-map-view';
 import { StarButton } from '@/components/star-button';
 import { Radius, Spacing } from '@/constants/theme';
+import { useArrivals } from '@/hooks/use-arrivals';
 import { type Favourite, useFavourites } from '@/hooks/use-favourites';
 import { useVehicles } from '@/hooks/use-route-map';
 import { useTheme } from '@/hooks/use-theme';
@@ -19,6 +22,8 @@ export function RouteScreen({ route }: { route: Favourite }) {
   const { isFavourite, toggle } = useFavourites();
   const isSubway = route.mode === 'subway';
   const { data: live } = useVehicles(route.route_id, route.direction_id, !isSubway);
+  const { data: arrivals } = useArrivals(route.stop_id, route.route_id, route.direction_id);
+  const [alertsOpen, setAlertsOpen] = useState(false);
   const { direction, text } = splitHeadsign(route.headsign);
 
   let status = '';
@@ -47,6 +52,7 @@ export function RouteScreen({ route }: { route: Favourite }) {
           <StarButton on={isFavourite(route)} onPress={() => toggle(route)} />
         </View>
         <ArrivalTimes stopId={route.stop_id} routeId={route.route_id} directionId={route.direction_id} />
+        <AlertNotice alerts={arrivals?.alerts} open={alertsOpen} onToggle={() => setAlertsOpen(!alertsOpen)} />
         {status ? <Text style={[styles.status, { color: theme.textSecondary }]}>{status}</Text> : null}
       </View>
     </View>

@@ -40,3 +40,30 @@ export function useLocation() {
   }
   return { ...data, locate };
 }
+
+/**
+ * The user's position only if they already allowed it (for ordering favourites);
+ * never asks. null when not allowed or not found.
+ */
+async function knownPosition(): Promise<{ lat: number; lon: number } | null> {
+  try {
+    const { granted } = await Location.getForegroundPermissionsAsync();
+    if (!granted) return null;
+    const position =
+      (await Location.getLastKnownPositionAsync({ maxAge: 5 * 60_000 })) ??
+      (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+    return { lat: position.coords.latitude, lon: position.coords.longitude };
+  } catch {
+    return null;
+  }
+}
+
+export function useKnownPosition() {
+  const { data } = useQuery({
+    queryKey: ['known-position'],
+    queryFn: knownPosition,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  return data ?? null;
+}

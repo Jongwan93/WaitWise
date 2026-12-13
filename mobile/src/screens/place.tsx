@@ -1,6 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { SectionList, StyleSheet, Text } from 'react-native';
+import { useState } from 'react';
+import { SectionList, StyleSheet, Text, View } from 'react-native';
 
+import { AlertNotice } from '@/components/alert-notice';
+import { Card } from '@/components/card';
 import { RouteRow } from '@/components/route-row';
 import { StateMessage } from '@/components/state-message';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -11,10 +14,12 @@ import { getPlaceRoutes } from '@/lib/api';
 /**
  * Every route and direction at a station or stop, with live arrivals and stars.
  * Routes running now come first; the rest (night routes, rush-hour expresses, ...)
- * are greyed out below.
+ * are greyed out below. Alerts about the station itself (an elevator out of service)
+ * are on top.
  */
 export function PlaceRoutes({ placeId }: { placeId: string }) {
   const theme = useTheme();
+  const [alertsOpen, setAlertsOpen] = useState(false);
   const { data, error, refetch } = useQuery({
     queryKey: ['place', placeId],
     queryFn: () => getPlaceRoutes(placeId),
@@ -69,6 +74,19 @@ export function PlaceRoutes({ placeId }: { placeId: string }) {
           <Text style={[styles.heading, { color: theme.textSecondary }]}>{section.title}</Text>
         ) : null
       }
+      ListHeaderComponent={
+        data.place_alerts?.length ? (
+          <Card>
+            <View style={styles.alerts}>
+              <AlertNotice
+                alerts={data.place_alerts}
+                open={alertsOpen}
+                onToggle={() => setAlertsOpen(!alertsOpen)}
+              />
+            </View>
+          </Card>
+        ) : undefined
+      }
       stickySectionHeadersEnabled={false}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={styles.list}
@@ -86,4 +104,5 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   heading: { fontSize: 13, fontWeight: '600', marginTop: Spacing.three },
+  alerts: { flex: 1, minWidth: 0 },
 });
