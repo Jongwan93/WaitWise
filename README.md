@@ -73,6 +73,7 @@ WaitWise/
 │   │       ├── index.html      # Dashboard page (map, nearby, favourites)
 │   │       └── traffic_signals.geojson  # Traffic signal locations (City of Toronto)
 │   ├── transit/
+│   │   ├── alerts.py           # Service alerts by route and station
 │   │   ├── gtfs.py             # Schedule database and queries
 │   │   ├── gtfs_update.py      # Keep every GTFS version, pick the one for a day
 │   │   ├── realtime.py         # Live arrivals and delays at a stop
@@ -208,7 +209,7 @@ uvicorn src.api.app:app --reload
 ```
 
 Open http://localhost:8000 for the dashboard (nearby stops, favourites, live
-arrivals, route map with vehicles) or http://localhost:8000/docs for the API.
+arrivals, service alerts, route map with vehicles) or http://localhost:8000/docs for the API.
 A link like `/#stop=8126&route=510&dir=0` opens with that route selected.
 
 The map is drawn from vector tiles ([OpenFreeMap](https://openfreemap.org)), so
@@ -222,8 +223,9 @@ information licensed under the Open Government Licence – Toronto.
 |---|---|
 | `GET /api/status` | Schedule version, age and errors of each live feed |
 | `GET /api/places/nearby?lat=&lon=&radius=` | Stations and stops nearby, with modes and routes |
-| `GET /api/places/{id}/routes` | Routes, directions and boarding stops at a place; which run now (`running`, `next_arrival`) |
-| `GET /api/stops/{id}/arrivals?route=&direction=` | Next arrivals; delay for bus and streetcar |
+| `GET /api/places/{id}/routes` | Routes, directions and boarding stops at a place; which run now (`running`, `next_arrival`); alerts per route and for the place |
+| `GET /api/stops/{id}/arrivals?route=&direction=` | Next arrivals; delay for bus and streetcar; alerts for the route and station |
+| `GET /api/alerts?route=&stop=` | Service alerts active now, most serious first |
 | `GET /api/routes/{id}?direction=` | Route colour and lines to draw |
 | `GET /api/routes/{id}/vehicles?direction=` | Buses and streetcars on the route now |
 
@@ -232,6 +234,11 @@ copy. Arrivals come from the live feeds when there are any, otherwise from the
 timetable (`source: "schedule"`). The subway has countdowns but no delay (its
 live trip ids do not match the timetable) and no map (the TTC does not publish
 train positions).
+
+Service alerts come from the TTC alert feed. An alert about a route is shown on
+that route wherever it is boarded, since a closure further along still matters;
+an alert about a station alone (an elevator or escalator out of service) is
+shown only there. Only alerts active now are shown.
 
 ## App
 

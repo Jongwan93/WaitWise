@@ -271,10 +271,10 @@ class Gtfs:
         nearby.sort(key=lambda p: p["distance_m"])
         for place in nearby:
             place["modes"] = sorted(place["modes"])
-            place["routes"] = sorted(place["routes"], key=_route_sort_key)
+            place["routes"] = sorted(place["routes"], key=route_sort_key)
             groups = [] if place.pop("station") else place["directions"].items()
             place["directions"] = sorted(
-                ({"direction": d, "routes": sorted(r, key=_route_sort_key)} for d, r in groups),
+                ({"direction": d, "routes": sorted(r, key=route_sort_key)} for d, r in groups),
                 key=lambda g: (-len(g["routes"]), COMPASS.index(g["direction"])))
         return nearby[:limit]
 
@@ -295,7 +295,7 @@ class Gtfs:
             (place_id, place_id),
         ).fetchall()
         result = [dict(row) | {"mode": MODES.get(row["route_type"], "other")} for row in rows]
-        result.sort(key=lambda r: (_route_sort_key(r["short_name"]), r["direction_id"]))
+        result.sort(key=lambda r: (route_sort_key(r["short_name"]), r["direction_id"]))
         return result
 
 
@@ -401,6 +401,18 @@ class Gtfs:
         ).fetchone()
         return dict(row) if row else None
 
+    def place_stop_ids(self, stop_id):
+        """A stop, its station and every platform of that station."""
+        stop = self.stop(stop_id)
+        if stop is None:
+            return set()
+        place_id = stop["parent_station"] or stop_id
+        rows = self.con.execute(
+            "SELECT stop_id FROM stops WHERE stop_id = ? OR parent_station = ?",
+            (place_id, place_id),
+        ).fetchall()
+        return {stop_id, place_id} | {row["stop_id"] for row in rows}
+
     def trip_stops(self, trip_id):
         """Stops of a trip in order: [{stop_id, name, lat, lon, stop_sequence}]."""
         rows = self.con.execute(
@@ -441,6 +453,6 @@ class Gtfs:
         return shapes
 
 
-def _route_sort_key(short_name):
+def route_sort_key(short_name):
     """Numeric route names in number order (2 before 10), others after."""
     return (0, int(short_name), "") if short_name.isdigit() else (1, 0, short_name)

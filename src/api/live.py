@@ -5,7 +5,7 @@ The data every API request reads: the schedule database and the latest
 realtime feeds.
 
 A background thread calls LiveData.refresh() every REFRESH_SECONDS. Each
-refresh fetches the three feeds once, parses them and builds lookup indexes,
+refresh fetches the four feeds once, parses them and builds lookup indexes,
 then swaps them in, so requests never wait for the TTC and never see half an
 update. If a feed fails, the last good copy is kept and the error is shown in
 /api/status.
@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 from src.realtime.collector import FEEDS, fetch_feed, feed_url
+from src.transit.alerts import Alerts
 from src.transit.gtfs import Gtfs
 from src.transit.gtfs_update import active_feed
 from src.transit.realtime import TORONTO, index_predictions, parse_feed
@@ -33,7 +34,7 @@ DEFAULT_GTFS_DB = ROOT / "data" / "processed" / "gtfs" / "ttc.sqlite"
 
 REFRESH_SECONDS = int(os.environ.get("WAITWISE_REFRESH_SECONDS", "20"))
 
-LIVE_FEEDS = ["trip_updates", "subway_trip_updates", "vehicle_positions"]
+LIVE_FEEDS = ["trip_updates", "subway_trip_updates", "vehicle_positions", "alerts"]
 
 
 def now_epoch():
@@ -75,6 +76,7 @@ class LiveData:
         self.gtfs = gtfs_source.current()
         self.predictions = {}
         self.vehicles = {}
+        self.alerts = Alerts()
         self.feeds = {name: {"fetched_at": None, "entities": None, "error": None}
                       for name in LIVE_FEEDS}
         self._messages = {}
@@ -98,6 +100,8 @@ class LiveData:
         self.predictions = index_predictions(*trip_feeds)
         if "vehicle_positions" in self._messages:
             self.vehicles = index_vehicles(self._messages["vehicle_positions"])
+        if "alerts" in self._messages:
+            self.alerts = Alerts(self._messages["alerts"])
 
     def status(self):
         now = now_epoch()

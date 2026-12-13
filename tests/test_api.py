@@ -10,6 +10,7 @@ import src.api.app as app_module
 import src.api.live as live_module
 from src.api.app import create_app
 from src.api.live import GtfsSource, LiveData
+from tests.test_alerts import alert_feed
 from tests.test_gtfs import gtfs  # noqa: F401  (fixture: small GTFS database)
 from tests.test_realtime import at
 
@@ -45,6 +46,13 @@ class FakeTtc:
             "/trips/update": trip_feed(("t3", "97", "200", at("2026-12-01 08:07"))),
             "/trips/subway": trip_feed(("t1", "1", "101", at("2026-12-01 08:03"))),
             "/vehicles/position": vehicle_feed(),
+            "/alerts/all": alert_feed(
+                {"id": "a1", "effect": "REDUCED_SERVICE", "routes": ["1"],
+                 "title": "Line 1: Trains run less often."},
+                {"id": "a2", "effect": "ACCESSIBILITY_ISSUE", "stops": ["101"],
+                 "title": "Bloor-Yonge: Elevator out of service."},
+                {"id": "a3", "effect": "DETOUR", "routes": ["504"], "title": "504 King: Diverting."},
+            ).SerializeToString(),
         }
 
     def fetch(self, url):
@@ -156,3 +164,26 @@ def test_traffic_signals_are_served(client):
     assert signals["type"] == "MultiPoint"
     assert len(signals["coordinates"]) > 2000
     assert all(-79.65 < lon < -79.10 and 43.57 < lat < 43.86 for lon, lat in signals["coordinates"])
+
+
+def test_alerts_everywhere_and_by_route(client):
+    assert [a["id"] for a in client.get("/api/alerts").json()["alerts"]] == ["a1", "a3", "a2"]
+    assert [a["id"] for a in client.get("/api/alerts?route=504").json()["alerts"]] == ["a3"]
+    assert [a["id"] for a in client.get("/api/alerts?route=1&stop=100").json()["alerts"]] == ["a1", "a2"]
+    assert client.get("/api/alerts?stop=nope").status_code == 404
+    routes = client.get("/api/alerts").json()["routes"]
+    assert routes["504"] == {"short_name": "504", "long_name": "King", "color": "ED1C24",
+                             "mode": "streetcar"}
+
+
+def test_place_routes_carry_their_alerts(client):
+    body = client.get("/api/places/100/routes").json()
+    assert {tuple(a["id"] for a in r["alerts"]) for r in body["routes"]} == {("a1",)}
+    assert [a["id"] for a in body["place_alerts"]] == ["a2"]
+    assert client.get("/api/places/200/routes").json()["place_alerts"] == []
+
+
+def test_arrivals_carry_alerts_for_the_route_and_station(client):
+    body = client.get("/api/stops/102/arrivals?route=1&direction=0").json()
+    assert [a["id"] for a in body["alerts"]] == ["a1", "a2"]
+    assert client.get("/api/stops/200/arrivals?route=97").json()["alerts"] == []

@@ -10,8 +10,9 @@ then open http://localhost:8000 (dashboard) or http://localhost:8000/docs (API).
 Endpoints (all JSON, all times epoch seconds):
     GET /api/status                         schedule version, feed ages and errors
     GET /api/places/nearby?lat=&lon=        stations and stops near a point
-    GET /api/places/{place_id}/routes       routes, directions, boarding stops, running now
-    GET /api/stops/{stop_id}/arrivals       next arrivals (?route=&direction=)
+    GET /api/places/{place_id}/routes       routes, directions, boarding stops, running now, alerts
+    GET /api/stops/{stop_id}/arrivals       next arrivals and alerts (?route=&direction=)
+    GET /api/alerts                         service alerts active now (?route=&stop=)
     GET /api/routes/{route_id}              route details and lines to draw (?direction=)
     GET /api/routes/{route_id}/vehicles     vehicles on the route now (?direction=)
 """
@@ -71,7 +72,12 @@ def create_app(live=None, start_refresh=True):
             raise HTTPException(404, f"No stop or station {place_id}")
         now = now_epoch()
         routes = with_service_now(live.gtfs, live.predictions, live.gtfs.place_routes(place_id), now)
-        return {"place": place, "now": now, "routes": routes}
+        by_route = live.alerts.for_routes([r["route_id"] for r in routes], now)
+        for r in routes:
+            r["alerts"] = by_route[r["route_id"]]
+        stop_ids = live.gtfs.place_stop_ids(place_id)
+        return {"place": place, "now": now, "routes": routes,
+                "place_alerts": live.alerts.for_stops(stop_ids, now)}
 
     @app.get("/api/stops/{stop_id}/arrivals")
     def stop_arrivals(stop_id: str, route: str | None = None, direction: int | None = None,
@@ -82,7 +88,28 @@ def create_app(live=None, start_refresh=True):
             raise HTTPException(404, f"No stop {stop_id}")
         now = now_epoch()
         found = arrivals(live.gtfs, live.predictions, stop_id, route, direction, now, limit)
-        return {"stop": stop, "now": now, "arrivals": found}
+        alerts = live.alerts.at_stop(live.gtfs.place_stop_ids(stop_id), route, now)
+        return {"stop": stop, "now": now, "arrivals": found, "alerts": alerts}
+
+    @app.get("/api/alerts")
+    def alerts(route: str | None = None, stop: str | None = None):
+        """Alerts active now; routes maps each route named in them to its name and colour."""
+        live = data()
+        now = now_epoch()
+        if stop is not None and live.gtfs.stop(stop) is None:
+            raise HTTPException(404, f"No stop {stop}")
+        if stop is not None:
+            found = live.alerts.at_stop(live.gtfs.place_stop_ids(stop), route, now)
+        elif route is not None:
+            found = live.alerts.for_route(route, now)
+        else:
+            found = live.alerts.active(now)
+        routes = {}
+        for route_id in {r for a in found for r in a["routes"]}:
+            info = live.gtfs.route(route_id)
+            if info:
+                routes[route_id] = {k: info[k] for k in ("short_name", "long_name", "color", "mode")}
+        return {"now": now, "alerts": found, "routes": routes}
 
     @app.get("/api/routes/{route_id}")
     def route(route_id: str, direction: int = Query(0, ge=0, le=1)):

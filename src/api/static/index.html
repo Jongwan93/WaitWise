@@ -85,6 +85,31 @@
               vertical-align: middle; margin-right: 6px; }
   .key-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #da291c;
              border: 2px solid #fff; box-shadow: 0 0 0 1px #ccc; vertical-align: middle; margin-right: 6px; }
+  /* Service alerts */
+  .alerts { margin-top: 4px; font-size: 12px; }
+  .alerts summary, .alert-list summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 5px; }
+  .alerts summary::-webkit-details-marker, .alert-list summary::-webkit-details-marker { display: none; }
+  .alerts summary { color: var(--lvl); font-weight: 600; }
+  .alerts summary .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .alerts[open] summary .txt { white-space: normal; }
+  .alerts .more { color: var(--muted); font-weight: 400; white-space: nowrap; }
+  .alert-item { margin-top: 6px; padding: 6px 8px; border-left: 3px solid var(--lvl); background: var(--bg);
+                border-radius: 0 4px 4px 0; color: var(--text); font-weight: 400; cursor: auto; }
+  .alert-item p { margin: 4px 0 0; white-space: pre-line; }
+  .alert-item .when { color: var(--muted); }
+  .alert-item a { color: var(--accent); }
+  .lvl-severe { --lvl: #c62828; } .lvl-warning { --lvl: #b26a00; } .lvl-info { --lvl: #6b7480; } .lvl-access { --lvl: #1565c0; }
+  .row:has(.alerts[open]) { align-items: flex-start; }
+  .row:has(.alerts[open]) .chip { margin-top: 2px; }
+  .place-alerts { margin-bottom: 6px; }
+  .alert-list { margin: 0 -8px; }
+  .alert-list > details > summary { padding: 6px 8px; border-radius: 6px; }
+  .alert-list > details > summary:hover { background: var(--bg); }
+  .alert-list .ico { color: var(--lvl); width: 14px; flex: none; text-align: center; }
+  .alert-list .chips { display: inline-flex; flex-wrap: wrap; gap: 3px; flex: none; max-width: 40%; }
+  .alert-list .txt { flex: 1; min-width: 0; }
+  .alert-list > details > .alert-item { margin: 0 8px 6px 27px; }
+  .alert-list .show-more { margin: 4px 8px 0; }
   @media (max-width: 800px) {
     #app { grid-template-columns: 1fr; grid-template-rows: 55% 45%; }
     #side { border-right: none; border-bottom: 1px solid var(--line); }
@@ -104,6 +129,10 @@
     <section>
       <h2>Favourites</h2>
       <div id="favourites" class="hint">Star a route at a stop to keep it here.</div>
+    </section>
+    <section id="alerts-section" hidden>
+      <h2>Service alerts</h2>
+      <div id="alerts" class="alert-list"></div>
     </section>
     <section id="selected-section" hidden>
       <h2>Selected</h2>
@@ -298,7 +327,8 @@ layerControl.onAdd = () => {
   L.DomEvent.disableClickPropagation(box);  // a click here must not count as a click on the map
   return box;
 };
-layerControl.addTo(map);
+// The map inside the app is small: no layer buttons there
+if (!EMBED) layerControl.addTo(map);
 
 // -- PATH map ----------------------------------------------------------------
 // PATH, the walkways under (and between) the buildings downtown, has its own map
@@ -364,7 +394,7 @@ pathControl.onAdd = () => {
   L.DomEvent.disableClickPropagation(box);
   return box;
 };
-pathControl.addTo(map);
+if (!EMBED) pathControl.addTo(map);
 $("path-close").onclick = closePathMap;
 $("path-view").onclick = (ev) => { if (ev.target === $("path-view")) closePathMap(); };  // the dimmed backdrop
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !$("path-view").hidden) closePathMap(); });
@@ -384,6 +414,75 @@ function arrivalHtml(a, now) {
 function clock(epoch) {
   return new Date(epoch * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Toronto" });
 }
+// Epoch seconds -> "Mon, Dec 14, 5:00 AM", Toronto time
+function dayClock(epoch) {
+  return new Date(epoch * 1000).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit", timeZone: "America/Toronto" });
+}
+
+// -- service alerts ------------------------------------------------------------
+const LEVEL_ICON = { severe: "⛔", warning: "⚠", info: "ℹ", access: "♿" };
+const openAlerts = new Set();  // which alert boxes are open, kept across the 20 s redraws
+function remember(details, key) {
+  details.open = openAlerts.has(key);
+  details.ontoggle = () => details.open ? openAlerts.add(key) : openAlerts.delete(key);
+}
+// withTitle: for an alert whose title is not already on the line above
+function alertBody(a, withTitle = false) {
+  const title = withTitle ? `<b>${LEVEL_ICON[a.level]} ${esc(a.title)}</b>` : "";
+  const when = a.end ? `<div class="when">Until ${esc(dayClock(a.end))}</div>` : "";
+  const text = a.description ? `<p>${esc(a.description)}</p>` : "";
+  const link = a.url ? `<p><a href="${esc(a.url)}" target="_blank" rel="noopener">Details ↗</a></p>` : "";
+  return `<div class="alert-item lvl-${a.level}">${title}${when}${text}${link}</div>`;
+}
+// The alerts for one row: the most serious one on a line, all of them when opened
+function alertsBox(alerts, key) {
+  if (!alerts?.length) return null;
+  const [first] = alerts;
+  const box = document.createElement("details");
+  box.className = `alerts lvl-${first.level}`;
+  box.innerHTML = `<summary><span>${LEVEL_ICON[first.level]}</span><span class="txt">${esc(first.title)}</span>
+    ${alerts.length > 1 ? `<span class="more">+${alerts.length - 1} more</span>` : ""}</summary>
+    ${alerts.map((a, i) => alertBody(a, i > 0)).join("")}`;
+  box.onclick = (ev) => ev.stopPropagation();  // opening it does not select the row
+  remember(box, key);
+  return box;
+}
+const ALERTS_SHOWN = 4;
+let showAllAlerts = false;
+async function loadAlerts() {
+  const data = await get("/api/alerts").catch(() => null);
+  if (!data) return;
+  const service = data.alerts.filter((a) => a.level !== "access");
+  const access = data.alerts.filter((a) => a.level === "access");
+  $("alerts-section").hidden = !data.alerts.length;
+  const item = (a) => {
+    const chips = a.routes.map((id) => chip(data.routes[id] ?? { short_name: id })).join("");
+    const d = document.createElement("details");
+    d.innerHTML = `<summary class="lvl-${a.level}"><span class="ico">${LEVEL_ICON[a.level]}</span>
+      ${chips ? `<span class="chips">${chips}</span>` : ""}<span class="txt">${esc(a.title)}</span></summary>${alertBody(a)}`;
+    remember(d, `list|${a.id}`);
+    return d;
+  };
+  const shown = showAllAlerts ? service : service.slice(0, ALERTS_SHOWN);
+  const nodes = shown.map(item);
+  if (service.length > ALERTS_SHOWN) {
+    const more = document.createElement("button");
+    more.className = "btn show-more";
+    more.textContent = showAllAlerts ? "Show fewer" : `Show all ${service.length}`;
+    more.onclick = () => { showAllAlerts = !showAllAlerts; loadAlerts(); };
+    nodes.push(more);
+  }
+  if (access.length) {
+    const d = document.createElement("details");
+    d.innerHTML = `<summary class="lvl-access"><span class="ico">♿</span><span class="txt">${access.length} elevator or escalator ${access.length > 1 ? "outages" : "outage"}</span></summary>
+      ${access.map((a) => `<div class="alert-item lvl-access">${esc(a.title)}</div>`).join("")}`;
+    remember(d, "list|access");
+    nodes.push(d);
+  }
+  $("alerts").replaceChildren(...nodes);
+}
+
 function arrivalsHtml(data) {
   if (!data.arrivals.length) return `<span class="hint">No arrivals in the next 2 hours</span>`;
   return data.arrivals.map((a) => arrivalHtml(a, data.now)).join("");
@@ -454,7 +553,8 @@ function stopLabel(stopName, place) {
 // One route at one stop. With times it is a live row: highlighted when it is the selected route.
 // place: the heading the row is listed under, which the row then does not repeat.
 // off: greyed out, for a route that is not running now; note: added to the second line.
-function routeRow(c, { place, times, off = false, note } = {}) {
+// alerts: service alerts for this route here, shown under it.
+function routeRow(c, { place, times, off = false, note, alerts, list = "" } = {}) {
   const { bound, title } = describe(c.headsign);
   const sub = [bound, stopLabel(c.stop_name, place), note].filter(Boolean).map(esc).join(" · ");
   const current = times != null && selected && favKey(selected) === favKey(c);
@@ -466,6 +566,8 @@ function routeRow(c, { place, times, off = false, note } = {}) {
     ${times != null ? `<div class="times">${times}</div>` : ""}
     ${current && c.mode === "subway" ? `<div class="hint">No live map: the TTC does not publish train positions.</div>` : ""}</div>
     <button class="star ${isFav(c) ? "on" : ""}" data-fav="${esc(favKey(c))}" title="Favourite">★</button>`;
+  const box = alertsBox(alerts, `${list}|${favKey(c)}`);
+  if (box) row.querySelector(".grow").appendChild(box);
   row.querySelector(".star").onclick = (ev) => { ev.stopPropagation(); toggleFav(c); };
   row.onclick = () => select(c);
   return row;
@@ -482,12 +584,14 @@ async function openPlace(placeId, name) {
   // The place is the heading, so a row names its stop only where that says more (a station's platforms).
   const running = data.routes.filter((r) => r.running);
   const off = data.routes.filter((r) => !r.running);
-  const rows = running.map((r) => routeRow(choice(r), { place: name }));
+  const rows = running.map((r) => routeRow(choice(r), { place: name, alerts: r.alerts, list: "place" }));
+  const here = alertsBox(data.place_alerts, `place|${placeId}`);
+  if (here) { here.classList.add("place-alerts"); rows.unshift(here); }
   if (off.length) {
     const heading = document.createElement("div");
     heading.className = "off-heading";
     heading.textContent = running.length ? "Not running now" : "Nothing running here now";
-    rows.push(heading, ...off.map((r) => routeRow(choice(r), { place: name, off: true,
+    rows.push(heading, ...off.map((r) => routeRow(choice(r), { place: name, off: true, alerts: r.alerts, list: "place",
       note: r.next_arrival ? `next ${clock(r.next_arrival)}` : "" })));
   }
   $("place-routes").replaceChildren(...rows);
@@ -512,8 +616,8 @@ async function renderFavourites() {
   if (!favs.length) { box.className = "hint"; box.textContent = "Star a route at a stop to keep it here."; return; }
   box.className = "";
   const results = await Promise.all(favs.map((f) => fetchArrivals(f).catch(() => null)));
-  box.replaceChildren(...favs.map((f, i) => routeRow(f,
-    { times: results[i] ? arrivalsHtml(results[i]) : `<span class="hint">unavailable</span>` })));
+  box.replaceChildren(...favs.map((f, i) => routeRow(f, { list: "fav", alerts: results[i]?.alerts,
+    times: results[i] ? arrivalsHtml(results[i]) : `<span class="hint">unavailable</span>` })));
 }
 
 // -- selected route: arrivals, line, vehicles --------------------------------
@@ -539,7 +643,7 @@ async function renderSelected() {
   $("selected-section").hidden = isFav(selected);
   if (isFav(selected)) return;
   const data = await fetchArrivals(selected, 5);
-  $("selected").replaceChildren(routeRow(selected, { times: arrivalsHtml(data) }));
+  $("selected").replaceChildren(routeRow(selected, { times: arrivalsHtml(data), alerts: data.alerts, list: "selected" }));
 }
 async function drawRoute() {
   const key = `${selected.route_id}|${selected.direction_id}`;
@@ -582,6 +686,7 @@ $("locate").onclick = () => {
 };
 function refresh() {
   loadStatus();
+  if (!EMBED) loadAlerts();
   renderFavourites();
   if (selected) { renderSelected(); drawVehicles(); }
 }
