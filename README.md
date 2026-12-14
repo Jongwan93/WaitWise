@@ -23,6 +23,10 @@ Starting with the subway, then streetcar and bus.
 - [ ] App (React Native with Expo; Swift/Kotlin only where needed, e.g. home screen widgets)
   - [x] Favourites, nearby stops, routes at a stop with live arrivals
   - [x] Route map with live vehicles
+- [ ] PATH directions (step-by-step routes through the underground walkway)
+  - [x] Walking graph from OpenStreetMap, with cleaning rules and checks
+  - [ ] Route search and step-by-step directions (server)
+  - [ ] PATH screen in the app
 - [ ] Subway delay model (paused after the baseline)
   - [x] Cell table: station-line x service day x time band
   - [x] Baseline: past delay rates, scored on later dates
@@ -61,6 +65,7 @@ WaitWise/
 │   ├── update_gtfs.py          # Download a new GTFS and build it (server, daily)
 │   ├── build_station_reference.py  # Rebuild subway_stations.csv from GTFS
 │   ├── build_traffic_signals.py    # Rebuild the traffic signals shown on the dashboard map
+│   ├── build_path_graph.py     # Download OpenStreetMap around PATH and build the walking graph
 │   └── build_subway_dataset.py # Run the subway data pipeline
 ├── src/
 │   └── data/
@@ -80,6 +85,9 @@ WaitWise/
 │   │   └── vehicles.py         # Live vehicle positions and route lines
 │   └── realtime/
 │       └── collector.py        # Realtime feed snapshots
+│   └── path/
+│       ├── osm.py              # Raw OpenStreetMap extract around PATH
+│       └── graph.py            # Cleaning rules, walking graph and checks
 │   └── model/
 │       ├── cells.py            # Model 1 cells and target
 │       └── baseline.py         # Past-rate baselines and metrics
@@ -93,6 +101,7 @@ WaitWise/
     ├── test_gtfs.py
     ├── test_gtfs_update.py
     ├── test_realtime.py
+    ├── test_path_graph.py
     └── test_vehicles.py
 ```
 
@@ -201,6 +210,38 @@ after that range starts. Every version is kept (`zips/`), each gets its own
 database (`feeds/`), and the server uses the version that covers the day. If
 none does, the newest is used and flagged as stale.
 
+## PATH walking graph
+
+PATH, the 30 km underground walkway downtown, has no official open dataset,
+but it is mapped in OpenStreetMap with corridors, levels, steps, escalators
+and elevators. This builds the walking graph that PATH directions will use:
+
+```bash
+python scripts/build_path_graph.py --download   # new raw extract, then build
+python scripts/build_path_graph.py              # rebuild from the newest raw extract
+```
+
+1. One Overpass query fetches every walkable way around PATH (streets
+   included, to bridge gaps), named buildings, entrances and elevators. The
+   response is saved unchanged as `data/raw/osm/path/<OSM time>.json`.
+2. Each way is kept or dropped for one reason: `not_walkable`, `access`
+   (private, customers, delivery), `separate_sidewalk` (walk the sidewalk
+   instead), `no_sidewalk`, `broken`. Kept ways are marked as walkway, steps,
+   escalator or elevator; sheltered and underground; with levels, walking
+   direction, and the named building each segment lies in. Rules and their
+   reasons are in `src/path/graph.py`.
+3. Checks (sheltered length, size of the connected PATH core, entrances on
+   the graph) must pass before `data/processed/path/graph.json` is replaced,
+   so a broken download never overwrites a good graph. `report.json` keeps
+   the numbers.
+
+The 2026-12-13 extract: 8,112 ways kept, 35.6 km sheltered, 21.9 km of it in
+one connected PATH core (Union Station to Atrium on Bay, CBC to Commerce
+Court), 160 escalators, 613 entrances on the graph. Known gaps in the source:
+70 of the 160 escalators have no running direction, almost no section has
+opening hours, and a few links (such as Union Station Bus Terminal) are not
+connected underground.
+
 ## API and dashboard
 
 ```bash
@@ -274,6 +315,7 @@ pytest tests/ -v
 | TTC live feeds (GTFS-Realtime) | [gtfsrt.ttc.ca](https://gtfsrt.ttc.ca) |
 | Daily weather observations | Environment and Climate Change Canada |
 | Hourly weather and archived forecasts | [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) |
+| PATH walkways, buildings, entrances | [OpenStreetMap](https://www.openstreetmap.org/copyright) via Overpass (© OpenStreetMap contributors, ODbL) |
 
 TTC and City of Toronto data are used under the Open Government Licence – Toronto.
 
