@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 
 import type { Mode } from '@/lib/api';
 import { type Open, trimOpens } from '@/lib/smart-order';
+import { updateWidget } from '@/lib/widget';
 
 // A favourite is one route, in one direction, at one boarding stop
 export type Favourite = {
@@ -60,6 +61,10 @@ export function FavouritesProvider({ children }: { children: React.ReactNode }) 
       .catch(() => setFavourites([]))
       .finally(() => setLoaded(true));
   }, []);
+
+  useEffect(() => {
+    if (loaded) updateWidget({ favourites, opens, order });
+  }, [loaded, favourites, opens, order]);
 
   const recordOpen = useCallback((f: Pick<Favourite, 'stop_id' | 'route_id' | 'direction_id'>) => {
     setOpens((current) => {

@@ -36,9 +36,31 @@ It has no web version, so on the web the screen shows the server dashboard's
 map instead (`/#stop=…&route=…&dir=…&embed=1`). The TTC does not publish
 subway train positions, so subway routes show the line only.
 
+## iOS widget
+
+`targets/widget/` is a home screen widget in Swift (iOS 17 or later): the next
+arrivals for one favourite (small) or three (medium), the usual ones for the
+time of day first. Hold the widget and choose Edit Widget to always show one favourite first.
+
+The app shares favourites and the order with it through an app group
+(`src/lib/widget.ios.ts`); the widget then asks the API itself, about every 15
+minutes or when its refresh button is tapped, and counts down in between.
+Times older than an hour are not shown. `SmartOrder.swift` must give the same
+order as `src/lib/smart-order.ts`.
+
+Widgets do not run in Expo Go. Build the app with Xcode instead:
+
+```bash
+npx expo run:ios
+```
+
+The server's address is also in `app.json` and `targets/widget/Info.plist`,
+because iOS blocks plain HTTP to any address not listed there.
+
 ## Layout
 
 ```
+targets/widget/           # iOS home screen widget (Swift)
 src/
 ├── app/                  # routes only
 │   ├── _layout.tsx       # providers and the two tabs

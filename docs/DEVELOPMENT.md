@@ -22,7 +22,9 @@ project is, see the [README](../README.md).
 - [ ] App (React Native with Expo; Swift/Kotlin only where needed, e.g. home screen widgets)
   - [x] Favourites, nearby stops, routes at a stop with live arrivals
   - [x] Route map with live vehicles
-- [ ] PATH directions (step-by-step routes through the underground walkway)
+  - [x] iOS home screen widget (tested in the simulator, not yet on a phone)
+  - [ ] Android home screen widget
+- [ ] PATH directions, after the widgets and store release (step-by-step routes through the underground walkway)
   - [x] Walking graph from OpenStreetMap, with cleaning rules and checks
   - [ ] Route search and step-by-step directions (server)
   - [ ] PATH screen in the app

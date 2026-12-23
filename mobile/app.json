@@ -10,7 +10,18 @@
     "ios": {
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "com.waitwise.app",
-      "infoPlist": {}
+      "entitlements": {
+        "com.apple.security.application-groups": ["group.com.waitwise.app"]
+      },
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "35.229.114.38": { "NSExceptionAllowsInsecureHTTPLoads": true }
+          }
+        }
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -41,7 +52,8 @@
         {
           "locationWhenInUsePermission": "WaitWise uses your location to show the stops near you."
         }
-      ]
+      ],
+      "@bacons/apple-targets"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -79,7 +79,7 @@ answers as stale.
   cleaned. Raw files are never changed, every removed row is kept with its
   reason, and delay codes whose meaning had to be worked out are labelled
   `inferred`.
-- **PATH directions (in progress):** PATH has no official dataset, so the
+- **PATH directions (later):** PATH has no official dataset, so the
   walking graph is built from OpenStreetMap: 8,112 walkways kept or dropped by
   explicit rules, with 21.9 km of connected indoor walkway, levels,
   escalators and elevators. A new download replaces the graph only after it
@@ -108,9 +108,9 @@ the rider-facing app comes first.
 - [x] Favourites, nearby stops, live arrivals and delays
 - [x] Live vehicle maps and service alerts
 - [x] Web dashboard
-- [ ] PATH step-by-step directions (walking graph done, routing next)
-- [ ] Home screen widgets (Swift and Kotlin)
+- [ ] Home screen widgets (iOS done in Swift; Android in Kotlin next)
 - [ ] App Store and Google Play release
+- [ ] PATH step-by-step directions (later; walking graph done)
 - [ ] Subway delay model (paused after the baseline)
 
 ## Run it locally
