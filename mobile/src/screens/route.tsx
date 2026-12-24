@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AlertNotice } from '@/components/alert-notice';
 import { ArrivalTimes } from '@/components/arrival-times';
@@ -19,6 +20,9 @@ const VEHICLE_NAMES = { bus: 'buses', streetcar: 'streetcars', subway: 'trains',
 /** Map of one route direction with live vehicles, and arrivals at the chosen stop. */
 export function RouteScreen({ route }: { route: Favourite }) {
   const theme = useTheme();
+  // The iOS tab bar floats over the screen; on Android the screen already ends above it
+  const insets = useSafeAreaInsets();
+  const tabBar = Platform.OS === 'ios' ? insets.bottom : 0;
   const { isFavourite, toggle } = useFavourites();
   const isSubway = route.mode === 'subway';
   const { data: live } = useVehicles(route.route_id, route.direction_id, !isSubway);
@@ -38,7 +42,12 @@ export function RouteScreen({ route }: { route: Favourite }) {
       <View style={styles.map}>
         <RouteMapView route={route} />
       </View>
-      <View style={[styles.panel, { backgroundColor: theme.card, borderColor: theme.separator }]}>
+      <View
+        style={[
+          styles.panel,
+          { backgroundColor: theme.card, borderColor: theme.separator },
+          tabBar > 0 && { paddingBottom: tabBar + Spacing.three },
+        ]}>
         <View style={styles.header}>
           <RouteChip name={route.short_name} color={route.color} mode={route.mode} />
           <View style={styles.titles}>
